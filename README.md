@@ -63,8 +63,6 @@ Windows:
 .\gradlew.bat :patches:buildAndroid
 ```
 
-The bundle is written to `patches/build/libs/`. This repository includes its Twitch patch and extension sources; a Morphe source checkout is not required. The build plugin and patcher libraries are resolved from Morphe's GitHub Packages registry. Local builds need registry read access. GitHub Actions uses its `GITHUB_TOKEN` with `packages: read`; the Morphe package must allow this repository's workflow access.
-
 ## Limitations
 
 - Only Twitch Android 32.1.0 (`3201006`) is currently supported. A Twitch app update may require new patch compatibility work.
