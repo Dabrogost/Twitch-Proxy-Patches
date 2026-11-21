@@ -19,26 +19,28 @@ val twitchAmoledBlackPatch = resourcePatch(
 ) {
     compatibleWith(TWITCH_COMPATIBILITY)
 
-    val colorsFile = get("res/values-night/colors.xml", create = false)
-    if (!colorsFile.isFile) {
-        throw PatchException("Could not find Twitch's dark theme color resources")
-    }
+    execute {
+        val colorsFile = get("res/values-night/colors.xml", create = false)
+        if (!colorsFile.isFile) {
+            throw PatchException("Could not find Twitch's dark theme color resources")
+        }
 
-    var xml = colorsFile.readText()
-    for (colorName in darkSurfaceColors) {
-        val colorEntry = Regex(
-            "(<color\\s+name=\"${Regex.escape(colorName)}\"[^>]*>)(.*?)(</color>)",
-            setOf(RegexOption.DOT_MATCHES_ALL),
-        )
-        val matches = colorEntry.findAll(xml).toList()
-        if (matches.size != 1) {
-            throw PatchException(
-                "Expected one dark color resource '$colorName', found ${matches.size}",
+        var xml = colorsFile.readText()
+        for (colorName in darkSurfaceColors) {
+            val colorEntry = Regex(
+                "(<color\\s+name=\"${Regex.escape(colorName)}\"[^>]*>)(.*?)(</color>)",
+                setOf(RegexOption.DOT_MATCHES_ALL),
             )
+            val matches = colorEntry.findAll(xml).toList()
+            if (matches.size != 1) {
+                throw PatchException(
+                    "Expected one dark color resource '$colorName', found ${matches.size}",
+                )
+            }
+            xml = colorEntry.replace(xml) { match ->
+                "${match.groupValues[1]}#000000${match.groupValues[3]}"
+            }
         }
-        xml = colorEntry.replace(xml) { match ->
-            "${match.groupValues[1]}#000000${match.groupValues[3]}"
-        }
+        colorsFile.writeText(xml)
     }
-    colorsFile.writeText(xml)
 }
