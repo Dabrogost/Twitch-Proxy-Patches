@@ -15,7 +15,21 @@ A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It adds a 
 
 The proxy is off until configured and enabled. It supports HTTPS proxies; SOCKS and plain HTTP proxies are not supported.
 
-## Apply the patch
+## Installation
+
+### Add to Morphe Manager
+
+[**Add Twitch Proxy Patches to Morphe Manager (one-click install)**](https://morphe.software/add-source?github=Dabrogost/Twitch-Proxy-Patches)
+
+Or copy this source URL into **Morphe Manager → Sources → + → Remote**:
+
+```text
+https://github.com/Dabrogost/Twitch-Proxy-Patches
+```
+
+Remote source installation is not available yet: this repository is private and does not publish Morphe's `patches-bundle.json` metadata. For now, download the `.mpp` from a successful GitHub Actions run and add it through Morphe Manager's local source picker.
+
+### Apply the patch
 
 1. Obtain an unmodified Twitch APKM matching the supported package and version.
 2. Build the `.mpp` bundle below, or download it from a successful GitHub Actions run.
@@ -61,6 +75,6 @@ Report issues in [GitHub Issues](https://github.com/Dabrogost/Twitch-Proxy-Patch
 
 ## Attribution and license
 
-This project contains patches and tooling for the [Morphe](https://github.com/MorpheApp) ecosystem. It is independently maintained and is not affiliated with or endorsed by Twitch or Amazon.
+This project contains patches and tooling for the [Morphe](https://github.com/MorpheApp) ecosystem. It is independently maintained and is not affiliated with or endorsed by Morphe, Twitch, or Amazon.
 
 Licensed under the **GNU General Public License v3.0 or later**. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
