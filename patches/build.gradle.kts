@@ -1,6 +1,6 @@
 patches {
     about {
-        name = "Twitch HTTPS Proxy Patch"
+        name = "Twitch Patches"
         description = "TTV LOL-style Twitch routing through a user-provided HTTPS proxy, with video CDN segments kept direct."
         source = "https://github.com/Dabrogost/Twitch-Proxy-Patches"
         author = "Dabrogost"
