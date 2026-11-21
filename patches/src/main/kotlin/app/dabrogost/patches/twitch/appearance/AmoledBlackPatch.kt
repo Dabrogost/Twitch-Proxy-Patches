@@ -20,7 +20,7 @@ val twitchAmoledBlackPatch = resourcePatch(
     compatibleWith(TWITCH_COMPATIBILITY)
 
     execute {
-        val colorsFile = get("res/values-night/colors.xml", create = false)
+        val colorsFile = get("res/values-night/colors.xml", copy = true)
         if (!colorsFile.isFile) {
             throw PatchException("Could not find Twitch's dark theme color resources")
         }
