@@ -2,6 +2,8 @@ package app.dabrogost.patches.twitch.appearance
 
 import app.dabrogost.patches.shared.Constants.TWITCH_COMPATIBILITY
 import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.resourcePatch
 import java.security.MessageDigest
 
@@ -25,12 +27,7 @@ private val optionalDarkSurfaceColors = listOf(
     "m3_sys_color_dark_surface_container_lowest",
 )
 
-@Suppress("unused")
-val twitchAmoledBlackPatch = resourcePatch(
-    name = "Twitch AMOLED Black",
-    description = "Replaces Twitch's dark gray base and elevated surfaces with pure black.",
-    default = true,
-) {
+private val twitchAmoledBlackResourcesPatch = resourcePatch {
     compatibleWith(TWITCH_COMPATIBILITY)
 
     execute {
@@ -112,4 +109,69 @@ private fun patchReactNativeBundle(bundle: java.io.File) {
     MessageDigest.getInstance("SHA-1").digest(data.copyOfRange(0, hashOffset))
         .copyInto(data, hashOffset)
     bundle.writeBytes(data)
+}
+
+private val composeSurfaceColors = setOf(0xFF0E0E10L, 0xFF18181BL, 0xFF1F1F23L, 0xFF26262CL)
+
+// Some screens (e.g. the discovery feed host and the native Compose palette) hardcode the
+// surface colors in bytecode, so those literals are rewritten to pure black as well.
+@Suppress("unused")
+val twitchAmoledBlackPatch = bytecodePatch(
+    name = "Twitch AMOLED Black",
+    description = "Replaces Twitch's dark gray base and elevated surfaces with pure black.",
+    default = true,
+) {
+    compatibleWith(TWITCH_COMPATIBILITY)
+    dependsOn(twitchAmoledBlackResourcesPatch)
+
+    execute {
+        val targets = mutableListOf<Pair<com.android.tools.smali.dexlib2.iface.ClassDef, String>>()
+        classDefForEach { classDef ->
+            for (method in classDef.methods) {
+                val impl = method.implementation ?: continue
+                if (impl.instructions.any { composeLiteral(it) != null }) {
+                    targets += classDef to method.name + method.parameterTypes.joinToString("", "(", ")") +
+                        method.returnType
+                }
+            }
+        }
+
+        var replaced = 0
+        for ((classDef, signature) in targets) {
+            val mutableClass = mutableClassDefBy(classDef)
+            val method = mutableClass.methods.first {
+                it.name + it.parameterTypes.joinToString("", "(", ")") + it.returnType == signature
+            }
+            val impl = method.implementation ?: continue
+            impl.instructions.forEachIndexed { index, instruction ->
+                val literal = composeLiteral(instruction) ?: return@forEachIndexed
+                val register = (instruction as com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction)
+                    .registerA
+                val smali = if (literal.second) {
+                    "const-wide v$register, 0xFF000000L"
+                } else {
+                    "const v$register, -0x1000000"
+                }
+                method.replaceInstruction(index, smali)
+                replaced++
+            }
+        }
+
+        if (replaced == 0) {
+            throw PatchException("Found no hardcoded surface colors in Twitch's bytecode")
+        }
+    }
+}
+
+/** Returns (value, isWide) when [instruction] loads one of the surface colors, else null. */
+private fun composeLiteral(instruction: com.android.tools.smali.dexlib2.iface.instruction.Instruction): Pair<Long, Boolean>? {
+    val literal = (instruction as? com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction)
+        ?.wideLiteral ?: return null
+    return when (instruction.opcode) {
+        com.android.tools.smali.dexlib2.Opcode.CONST_WIDE ->
+            if (literal in composeSurfaceColors) literal to true else null
+        com.android.tools.smali.dexlib2.Opcode.CONST ->
+            if ((literal and 0xFFFFFFFFL) in composeSurfaceColors) literal to false else null
+        else -> null
+    }
 }
