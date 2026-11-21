@@ -26,12 +26,13 @@ val twitchAmoledBlackPatch = resourcePatch(
         }
 
         var xml = colorsFile.readText()
-        for (colorName in darkSurfaceColors) {
+        for (colorName in darkSurfaceColors + optionalDarkSurfaceColors) {
             val colorEntry = Regex(
                 "(<color\\s+name=\"${Regex.escape(colorName)}\"[^>]*>)(.*?)(</color>)",
                 setOf(RegexOption.DOT_MATCHES_ALL),
             )
             val matches = colorEntry.findAll(xml).toList()
+            if (matches.isEmpty() && colorName in optionalDarkSurfaceColors) continue
             if (matches.size != 1) {
                 throw PatchException(
                     "Expected one dark color resource '$colorName', found ${matches.size}",
