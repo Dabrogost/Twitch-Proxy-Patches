@@ -11,6 +11,19 @@ private val darkSurfaceColors = listOf(
     "hinted_grey_4",
 )
 
+// Material 3 dark surface tokens used by dialogs, sheets and menus. Skipped if absent.
+private val optionalDarkSurfaceColors = listOf(
+    "m3_sys_color_dark_background",
+    "m3_sys_color_dark_surface",
+    "m3_sys_color_dark_surface_dim",
+    "m3_sys_color_dark_surface_bright",
+    "m3_sys_color_dark_surface_container",
+    "m3_sys_color_dark_surface_container_high",
+    "m3_sys_color_dark_surface_container_highest",
+    "m3_sys_color_dark_surface_container_low",
+    "m3_sys_color_dark_surface_container_lowest",
+)
+
 @Suppress("unused")
 val twitchAmoledBlackPatch = resourcePatch(
     name = "Twitch AMOLED Black",
