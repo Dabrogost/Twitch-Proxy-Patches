@@ -1,0 +1,787 @@
+package app.dabrogost.patches.twitch.proxy
+
+import app.dabrogost.patches.shared.Constants.TWITCH_COMPATIBILITY
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.booleanOption
+import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.stringOption
+import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
+import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
+import app.morphe.patcher.util.smali.InlineSmaliCompiler
+import com.android.tools.smali.dexlib2.AccessFlags
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.Field
+import com.android.tools.smali.dexlib2.iface.Method
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethodImplementation
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
+
+private const val EXTENSION_PKG = "Lapp/dabrogost/extension/twitch/proxy/"
+
+@Suppress("unused")
+val twitchHttpsProxyPatch = bytecodePatch(
+    name = "Twitch HTTPS Proxy",
+    description = "Provides TTV LOL-style routing with a user-provided HTTPS proxy: sends Twitch playback-token and HLS playlist requests through the proxy, keeps video CDN segments direct, and strips OAuth authorization from playback-token requests.",
+    default = true,
+) {
+    compatibleWith(TWITCH_COMPATIBILITY)
+    extendWith("extensions/twitch.mpe")
+
+    val proxyUrlOption = stringOption(
+        key = "proxy-url",
+        default = "",
+        title = "Default HTTPS proxy URL",
+        description = "Optional default https://[user:pass@]host[:port] proxy URL pre-populated in Twitch Settings -> Proxy.",
+    )
+
+    val enabledByDefaultOption = booleanOption(
+        key = "enabled-by-default",
+        default = false,
+        title = "Enable HTTPS proxy by default",
+        description = "Enable the split-tunnel HTTPS proxy automatically on first launch (requires a valid default HTTPS proxy URL).",
+    )
+
+    execute {
+        val defaultUrl = proxyUrlOption.value?.trim().orEmpty()
+        val defaultEnabled = enabledByDefaultOption.value == true
+
+        if (defaultUrl.isNotEmpty() && !defaultUrl.startsWith("https://", ignoreCase = true)) {
+            throw PatchException("Invalid proxy-url '$defaultUrl': must start with https://")
+        }
+        if (defaultEnabled && defaultUrl.isEmpty()) {
+            throw PatchException("enabled-by-default=true requires a non-empty proxy-url option")
+        }
+
+        val s = OkHttpResolver.resolve(this)
+
+        configureDefaults(defaultUrl, defaultEnabled)
+        patchOkHttpBridge(s)
+        patchInterceptor("${EXTENSION_PKG}MorpheGqlAppInterceptor;", s)
+        patchInterceptor("${EXTENSION_PKG}MorpheAuthStripNetworkInterceptor;", s)
+        installTargetHooks(s)
+    }
+}
+
+private fun app.morphe.patcher.patch.BytecodePatchContext.configureDefaults(
+    defaultUrl: String,
+    defaultEnabled: Boolean,
+) {
+    if (defaultUrl.isEmpty() && !defaultEnabled) {
+        return
+    }
+    val configClass = mutableClassDefBy("${EXTENSION_PKG}ProxyConfig;")
+    if (defaultUrl.isNotEmpty()) {
+        replaceMethodBody(
+            targetClass = configClass,
+            methodName = "getDefaultProxyUrl",
+            localsCount = 1,
+            smaliBody = """
+                const-string v0, "${escapeSmaliString(defaultUrl)}"
+                return-object v0
+            """.trimIndent(),
+        )
+    }
+    if (defaultEnabled) {
+        replaceMethodBody(
+            targetClass = configClass,
+            methodName = "getDefaultEnabled",
+            localsCount = 1,
+            smaliBody = """
+                const/4 v0, 0x1
+                return v0
+            """.trimIndent(),
+        )
+    }
+}
+
+private fun app.morphe.patcher.patch.BytecodePatchContext.patchOkHttpBridge(s: OkHttpSymbols) {
+    val bridge = mutableClassDefBy("${EXTENSION_PKG}OkHttpBridge;")
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetRequestUrl",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            iget-object v0, p0, ${s.requestUrlField.ref()}
+            invoke-virtual {v0}, Ljava/lang/Object;->toString()Ljava/lang/String;
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetRequestMethod",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            iget-object v0, p0, ${s.requestMethodField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetRequestHeader",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            iget-object v0, p0, ${s.requestHeadersField.ref()}
+            invoke-virtual {v0, p1}, ${s.headersGetMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetRequestBody",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            iget-object v0, p0, ${s.requestBodyField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetRequestBodyContentType",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestBodyType}
+            invoke-virtual {p0}, ${s.requestBodyContentTypeMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawReadRequestBodyBytes",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestBodyType}
+            new-instance v0, ${s.okioBufferType}
+            invoke-direct {v0}, ${s.okioBufferInitOwner}-><init>()V
+            invoke-virtual {p0, v0}, ${s.requestBodyWriteToMethod.ref()}
+            invoke-virtual {v0}, ${s.okioBufferReadByteArrayMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawCreateByteArrayRequestBody",
+        localsCount = 2,
+        smaliBody = """
+            check-cast p0, ${s.mediaTypeType}
+            array-length v0, p1
+            new-instance v1, ${s.byteArrayRequestBodyType}
+            invoke-direct {v1, p0, v0, p1}, ${s.byteArrayRequestBodyCtor.ref()}
+            return-object v1
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawNewRequestBuilder",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            invoke-virtual {p0}, ${s.requestNewBuilderMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetRequestBuilderHeaders",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestBuilderType}
+            iget-object v0, p0, ${s.requestBuilderHeadersField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawRemoveHeader",
+        localsCount = 0,
+        smaliBody = """
+            check-cast p0, ${s.headersBuilderType}
+            invoke-virtual {p0, p1}, ${s.headersBuilderRemoveAllMethod.ref()}
+            return-void
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawSetRequestBuilderHeader",
+        localsCount = 0,
+        smaliBody = """
+            check-cast p0, ${s.requestBuilderType}
+            invoke-virtual {p0, p1, p2}, ${s.requestBuilderHeaderMethod.ref()}
+            return-void
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawSetRequestBuilderMethodAndBody",
+        localsCount = 0,
+        smaliBody = """
+            check-cast p0, ${s.requestBuilderType}
+            check-cast p2, ${s.requestBodyType}
+            invoke-virtual {p0, p1, p2}, ${s.requestBuilderMethodBodyMethod.ref()}
+            return-void
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawBuildRequest",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestBuilderType}
+            invoke-virtual {p0}, ${s.requestBuilderBuildMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawChainRequest",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.chainImplType}
+            iget-object v0, p0, ${s.chainRequestField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawChainProceed",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.chainImplType}
+            check-cast p1, ${s.requestType}
+            invoke-virtual {p0, p1}, ${s.chainProceedMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetResponseCode",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseType}
+            iget v0, p0, ${s.responseCodeField.ref()}
+            return v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetResponseHeader",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseType}
+            iget-object v0, p0, ${s.responseHeadersField.ref()}
+            invoke-virtual {v0, p1}, ${s.headersGetMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetResponseBody",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseType}
+            iget-object v0, p0, ${s.responseBodyField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawReadResponseBodyBytes",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseBodyType}
+            invoke-virtual {p0}, ${s.responseBodyBytesMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetResponseBodyContentType",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseBodyType}
+            invoke-virtual {p0}, ${s.responseBodyContentTypeMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawCreateResponseBody",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p1, ${s.mediaTypeType}
+            invoke-static {p0, p1}, ${s.responseBodyCreateBytesMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawNewResponseBuilder",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseType}
+            invoke-virtual {p0}, ${s.responseNewBuilderMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetResponseBuilderHeaders",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseBuilderType}
+            iget-object v0, p0, ${s.responseBuilderHeadersField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawSetResponseBuilderBody",
+        localsCount = 0,
+        smaliBody = """
+            check-cast p0, ${s.responseBuilderType}
+            check-cast p1, ${s.responseBodyType}
+            iput-object p1, p0, ${s.responseBuilderBodyField.ref()}
+            return-void
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawBuildResponse",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseBuilderType}
+            invoke-virtual {p0}, ${s.responseBuilderBuildMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawCloseResponse",
+        localsCount = 0,
+        smaliBody = """
+            check-cast p0, ${s.responseType}
+            invoke-virtual {p0}, ${s.responseCloseMethod.ref()}
+            return-void
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawIsRealConnectionPool",
+        localsCount = 1,
+        smaliBody = """
+            instance-of v0, p0, ${s.realConnectionPoolType}
+            return v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetConnectionPoolDelegate",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.connectionPoolWrapperType}
+            iget-object v0, p0, ${s.connectionPoolDelegateField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetPoolConnections",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.realConnectionPoolType}
+            iget-object v0, p0, ${s.realConnectionPoolConnectionsField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawMarkNoNewExchanges",
+        localsCount = 0,
+        smaliBody = """
+            check-cast p0, ${s.realConnectionType}
+            invoke-virtual {p0}, ${s.realConnectionNoNewExchangesMethod.ref()}
+            return-void
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetConnectionCalls",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.realConnectionType}
+            iget-object v0, p0, ${s.realConnectionCallsField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetConnectionSocket",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.realConnectionType}
+            iget-object v0, p0, ${s.realConnectionSocketField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetConnectionRawSocket",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.realConnectionType}
+            iget-object v0, p0, ${s.realConnectionRawSocketField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+}
+
+private fun app.morphe.patcher.patch.BytecodePatchContext.patchInterceptor(
+    interceptorClassType: String,
+    s: OkHttpSymbols,
+) {
+    val cls = mutableClassDefBy(interceptorClassType)
+    if (s.interceptorInterfaceType !in cls.interfaces) {
+        cls.interfaces.add(s.interceptorInterfaceType)
+    }
+    addHelperMethod(
+        targetClass = cls,
+        name = s.interceptorInterceptMethodName,
+        paramTypes = listOf(s.chainInterfaceType),
+        returnType = s.responseType,
+        accessFlags = AccessFlags.PUBLIC.value,
+        localsCount = 1,
+        smaliBody = """
+            invoke-virtual {p0, p1}, ${cls.type}->interceptImpl(Ljava/lang/Object;)Ljava/lang/Object;
+            move-result-object v0
+            check-cast v0, ${s.responseType}
+            return-object v0
+        """.trimIndent(),
+    )
+}
+
+private fun app.morphe.patcher.patch.BytecodePatchContext.installTargetHooks(s: OkHttpSymbols) {
+    // 1. Initialize ProxyConfig at app startup
+    s.twitchAppOnCreate.addInstructions(
+        0,
+        """
+        invoke-static/range {p0 .. p0}, ${EXTENSION_PKG}ProxyConfig;->init(Landroid/content/Context;)V
+        """.trimIndent(),
+    )
+
+    // 2. Wrap every OkHttpClient.Builder via OkHttpClient.<init>(Builder)
+    addHelperMethod(
+        targetClass = s.okHttpClientClass,
+        name = "morphePrepareBuilder",
+        paramTypes = listOf(s.okHttpBuilderType),
+        returnType = "V",
+        accessFlags = AccessFlags.PRIVATE.value or AccessFlags.STATIC.value,
+        localsCount = 4,
+        smaliBody = """
+            iget-object v0, p0, ${s.builderProxySelectorField.ref()}
+            iget-object v1, p0, ${s.builderInterceptorsField.ref()}
+            iget-object v2, p0, ${s.builderNetworkInterceptorsField.ref()}
+            iget-object v3, p0, ${s.builderConnectionPoolField.ref()}
+            invoke-static {v0, v1, v2, v3}, ${EXTENSION_PKG}OkHttpHooks;->installOnBuilder(Ljava/net/ProxySelector;Ljava/util/List;Ljava/util/List;Ljava/lang/Object;)Ljava/net/ProxySelector;
+            move-result-object v0
+            iput-object v0, p0, ${s.builderProxySelectorField.ref()}
+            return-void
+        """.trimIndent(),
+    )
+    val ctorImpl = s.okHttpClientCtor.implementation
+        ?: throw PatchException("No implementation for OkHttpClient.<init>(Builder)")
+    val ctorFirstInsn = s.okHttpClientCtor.instructions.firstOrNull()
+        ?: throw PatchException("Empty OkHttpClient.<init>(Builder)")
+    if (ctorFirstInsn.opcode != Opcode.INVOKE_DIRECT) {
+        throw PatchException("Unexpected first instruction in OkHttpClient.<init>: ${ctorFirstInsn.opcode}")
+    }
+    if (ctorImpl.registerCount > 16) {
+        // Still safe via invoke-static/range {p1 .. p1}
+    }
+    s.okHttpClientCtor.addInstructions(
+        1,
+        """
+        invoke-static/range {p1 .. p1}, ${s.okHttpClientType}->morphePrepareBuilder(${s.okHttpBuilderType})V
+        """.trimIndent(),
+    )
+
+    // 3. Upgrade TCP socket with outer TLS when connected to configured HTTPS proxy
+    addHelperMethod(
+        targetClass = s.realConnectionClass,
+        name = "morpheUpgradeSocket",
+        paramTypes = listOf(s.realConnectionType, "Ljava/net/Socket;"),
+        returnType = "Ljava/net/Socket;",
+        accessFlags = AccessFlags.PRIVATE.value or AccessFlags.STATIC.value,
+        localsCount = 1,
+        smaliBody = """
+            iget-object v0, p0, ${s.realConnectionRouteField.ref()}
+            iget-object v0, v0, ${s.routeProxyField.ref()}
+            invoke-static {p1, v0}, ${EXTENSION_PKG}HttpsProxyTlsHelper;->upgradeSocketIfHttpsProxy(Ljava/net/Socket;Ljava/net/Proxy;)Ljava/net/Socket;
+            move-result-object v0
+            iput-object v0, p0, ${s.realConnectionRawSocketField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+    val connectSocketImpl = s.realConnectionConnectSocket.implementation
+        ?: throw PatchException("No implementation for RealConnection.connectSocket")
+    val connectSocketP0 = connectSocketImpl.registerCount -
+        (1 + s.realConnectionConnectSocket.parameterTypes.sumOf { if (it == "J" || it == "D") 2 else 1 })
+    if (connectSocketP0 >= 16 || s.connectSocketRegister >= 16) {
+        throw PatchException(
+            "Register >= 16 unsupported for connectSocket hook (p0=$connectSocketP0, sock=${s.connectSocketRegister})",
+        )
+    }
+    s.realConnectionConnectSocket.addInstructions(
+        s.connectSocketCallIndex + 1,
+        """
+        invoke-static {p0, v${s.connectSocketRegister}}, ${s.realConnectionType}->morpheUpgradeSocket(${s.realConnectionType}Ljava/net/Socket;)Ljava/net/Socket;
+        move-result-object v${s.connectSocketRegister}
+        """.trimIndent(),
+    )
+
+    // 4. Add preemptive Basic Proxy-Authorization to OkHttp's CONNECT tunnel request
+    addHelperMethod(
+        targetClass = s.realConnectionClass,
+        name = "morpheAddProxyAuth",
+        paramTypes = listOf(s.realConnectionType, "Ljava/lang/Object;"),
+        returnType = "V",
+        accessFlags = AccessFlags.PRIVATE.value or AccessFlags.STATIC.value,
+        localsCount = 1,
+        smaliBody = """
+            iget-object v0, p0, ${s.realConnectionRouteField.ref()}
+            iget-object v0, v0, ${s.routeProxyField.ref()}
+            invoke-static {v0, p1}, ${EXTENSION_PKG}HttpsProxyTlsHelper;->applyProxyAuthToBuilder(Ljava/net/Proxy;Ljava/lang/Object;)V
+            return-void
+        """.trimIndent(),
+    )
+    val createTunnelImpl = s.realConnectionCreateTunnel.implementation
+        ?: throw PatchException("No implementation for RealConnection.createTunnel")
+    val createTunnelP0 = createTunnelImpl.registerCount -
+        (1 + s.realConnectionCreateTunnel.parameterTypes.sumOf { if (it == "J" || it == "D") 2 else 1 })
+    if (createTunnelP0 >= 16 || s.tunnelBuilderRegister >= 16) {
+        throw PatchException(
+            "Register >= 16 unsupported for createTunnel hook (p0=$createTunnelP0, builder=${s.tunnelBuilderRegister})",
+        )
+    }
+    s.realConnectionCreateTunnel.addInstructions(
+        s.tunnelBuildRequestCallIndex,
+        """
+        invoke-static {p0, v${s.tunnelBuilderRegister}}, ${s.realConnectionType}->morpheAddProxyAuth(${s.realConnectionType}Ljava/lang/Object;)V
+        """.trimIndent(),
+    )
+
+    // 5. Add Proxy with Twitch's own Compose row renderer to the account section.
+    installProxySettingsRow(s)
+
+    val proxyPageFragment = mutableClassDefBy("${EXTENSION_PKG}ProxySettingsPageFragment;")
+    proxyPageFragment.setSuperClass("Landroidx/fragment/app/m;")
+    replaceMethodBody(
+        targetClass = proxyPageFragment,
+        methodName = "<init>",
+        localsCount = 0,
+        smaliBody = """
+            invoke-direct {p0}, Landroidx/fragment/app/m;-><init>()V
+            return-void
+        """.trimIndent(),
+    )
+}
+
+private fun installProxySettingsRow(s: OkHttpSymbols) {
+    val composeType = s.settingsListSectionMethod.parameters[8].type
+    val callbackType = s.settingsListSectionMethod.parameters[1].type
+    val helperParams = List(7) { callbackType } + composeType
+
+    addHelperMethod(
+        targetClass = s.settingsListClass,
+        name = "morpheAddProxySettingsRow",
+        paramTypes = helperParams,
+        returnType = "V",
+        accessFlags = AccessFlags.PRIVATE.value or AccessFlags.STATIC.value,
+        localsCount = 8,
+        smaliBody = """
+            const-string v0, "Proxy"
+            const/4 v1, 0x0
+              invoke-static {p0}, ${EXTENSION_PKG}ProxySettingsPage;->createComposeClickCallback(Ljava/lang/Object;)Ljava/lang/Object;
+            move-result-object v2
+            check-cast v2, $callbackType
+              invoke-static {p0}, ${EXTENSION_PKG}ProxySettingsPage;->composeRowIcon(Ljava/lang/Object;)I
+            move-result v3
+            const/4 v4, 0x0
+            move-object v5, p7
+            const/4 v6, 0x0
+            const/16 v7, 0x12
+            invoke-static/range {v0 .. v7}, ${s.settingsListRowMethod.ref()}
+            return-void
+        """.trimIndent(),
+    )
+
+    val connectionsRowCallIndex = s.settingsListSectionMethod.instructions.indexOfLast { instruction ->
+        val reference = (instruction as? ReferenceInstruction)?.reference as? MethodReference
+        reference != null &&
+            reference.definingClass == s.settingsListClass.type &&
+            reference.name == s.settingsListRowMethod.name &&
+            reference.parameterTypes.size == s.settingsListRowMethod.parameters.size
+    }
+    if (connectionsRowCallIndex < 0) {
+        throw PatchException("Could not locate the Connections row in the Settings account section")
+    }
+
+    s.settingsListSectionMethod.addInstructions(
+        connectionsRowCallIndex + 1,
+        "invoke-static/range {p1 .. p8}, ${s.settingsListClass.type}->morpheAddProxySettingsRow(${helperParams.joinToString("")})V",
+    )
+}
+
+private fun replaceMethodBody(
+    targetClass: MutableClass,
+    methodName: String,
+    localsCount: Int,
+    smaliBody: String,
+) {
+    val existing = targetClass.methods.firstOrNull { it.name == methodName }
+        ?: throw PatchException("Method $methodName not found on ${targetClass.type}")
+    val isStatic = AccessFlags.STATIC.isSet(existing.accessFlags)
+    val paramTypes = existing.parameterTypes.map { it.toString() }
+    val paramRegs = (if (isStatic) 0 else 1) + paramTypes.sumOf {
+        if (it == "J" || it == "D") 2 else 1
+    }
+    val totalRegs = localsCount + paramRegs
+    val compiled = InlineSmaliCompiler.compile(
+        instructions = smaliBody,
+        parameters = paramTypes.joinToString(""),
+        registers = totalRegs,
+        forStaticMethod = isStatic,
+    )
+    val impl = ImmutableMethodImplementation(
+        totalRegs,
+        compiled as Iterable<Instruction>,
+        null,
+        null,
+    )
+    val immutableParams = existing.parameters.map {
+        ImmutableMethodParameter(it.type, it.annotations, it.name)
+    }
+    val replacement = ImmutableMethod(
+        existing.definingClass,
+        existing.name,
+        immutableParams,
+        existing.returnType,
+        existing.accessFlags,
+        existing.annotations,
+        existing.hiddenApiRestrictions,
+        impl,
+    )
+    targetClass.methods.remove(existing)
+    targetClass.methods.add(MutableMethod(replacement))
+}
+
+private fun addHelperMethod(
+    targetClass: MutableClass,
+    name: String,
+    paramTypes: List<String>,
+    returnType: String,
+    accessFlags: Int,
+    localsCount: Int,
+    smaliBody: String,
+) {
+    val isStatic = AccessFlags.STATIC.isSet(accessFlags)
+    val paramRegs = (if (isStatic) 0 else 1) + paramTypes.sumOf {
+        if (it == "J" || it == "D") 2 else 1
+    }
+    val totalRegs = localsCount + paramRegs
+    val compiled = InlineSmaliCompiler.compile(
+        instructions = smaliBody,
+        parameters = paramTypes.joinToString(""),
+        registers = totalRegs,
+        forStaticMethod = isStatic,
+    )
+    val impl = ImmutableMethodImplementation(
+        totalRegs,
+        compiled as Iterable<Instruction>,
+        null,
+        null,
+    )
+    val immutableParams = paramTypes.map { ImmutableMethodParameter(it, null, null) }
+    val method = ImmutableMethod(
+        targetClass.type,
+        name,
+        immutableParams,
+        returnType,
+        accessFlags,
+        null,
+        null,
+        impl,
+    )
+    targetClass.methods.add(MutableMethod(method))
+}
+
+private fun Field.ref(): String = "$definingClass->$name:$type"
+
+private fun Method.ref(): String =
+    "$definingClass->$name(${parameterTypes.joinToString("")})$returnType"
+
+private fun escapeSmaliString(value: String): String = buildString(value.length + 8) {
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> append(ch)
+        }
+    }
+}
