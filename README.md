@@ -27,7 +27,7 @@ Or copy this source URL into **Morphe Manager → Sources → + → Remote**:
 https://github.com/Dabrogost/Twitch-Proxy-Patches
 ```
 
-Remote source installation is not available yet: this repository is private and does not publish Morphe's `patches-bundle.json` metadata. For now, download the `.mpp` from a successful GitHub Actions run and add it through Morphe Manager's local source picker.
+This repository is private, so Morphe Manager may not be able to fetch it as a remote source. Download a `.mpp` from GitHub Releases and add it through Morphe Manager's local source picker.
 
 ### Apply the patch
 
@@ -36,7 +36,7 @@ Remote source installation is not available yet: this repository is private and 
 3. In Morphe tooling, apply **Twitch HTTPS Proxy** to the APKM and build the patched app.
 4. Install the patched app, open **Settings → Proxy**, enter your HTTPS proxy details, and use **Test** before saving.
 
-This repository provides patch source and `.mpp` bundles. It does not distribute a patched Twitch APK. The current GitHub workflow uploads the bundle as an Actions artifact; it does not publish a GitHub Release or a Morphe Manager remote source.
+This repository provides patch source and `.mpp` bundles. It does not distribute a patched Twitch APK. Run **Publish Twitch Proxy Patches** from GitHub Actions to build a versioned release and update Morphe's source metadata.
 
 ### Patch options
 
