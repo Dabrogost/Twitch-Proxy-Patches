@@ -73,11 +73,10 @@ private fun patchReactNativeBundle(bundle: java.io.File) {
     val replacement = "#000000".toByteArray(Charsets.US_ASCII)
     var replaced = 0
 
-    fun isHex(b: Byte): Boolean {
-        val c = b.toInt().toChar()
-        return c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
-    }
-
+    // Hermes packs strings back-to-back without null terminators (lengths live in a separate
+    // metadata table), so the byte immediately after a 7-byte "#rrggbb" literal can be any
+    // ASCII character from the next string, including a hex digit. Match the 7-byte token
+    // directly instead of checking a trailing boundary.
     for (color in reactNativeSurfaceColors) {
         val needle = color.toByteArray(Charsets.US_ASCII)
         var i = 0
@@ -89,11 +88,10 @@ private fun patchReactNativeBundle(bundle: java.io.File) {
                     break
                 }
             }
-            val end = i + needle.size
-            if (match && (end >= data.size || !isHex(data[end]))) {
+            if (match) {
                 replacement.copyInto(data, i)
                 replaced++
-                i = end
+                i += needle.size
             } else {
                 i++
             }
