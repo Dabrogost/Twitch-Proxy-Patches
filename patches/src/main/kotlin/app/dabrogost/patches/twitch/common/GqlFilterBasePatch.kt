@@ -1,0 +1,374 @@
+package app.dabrogost.patches.twitch.common
+
+import app.dabrogost.patches.shared.Constants.TWITCH_COMPATIBILITY
+import app.dabrogost.patches.twitch.proxy.OkHttpResolver
+import app.dabrogost.patches.twitch.proxy.OkHttpSymbols
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.patch.BytecodePatchContext
+import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.bytecodePatch
+import com.android.tools.smali.dexlib2.AccessFlags
+import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+
+private const val GQL_EXT_PKG = "Lapp/dabrogost/extension/twitch/gql/"
+
+internal fun BytecodePatchContext.enableGqlFilterFlag(getterName: String) {
+    val configClass = mutableClassDefBy("${GQL_EXT_PKG}GqlFeedFilterConfig;")
+    replaceMethodBody(
+        targetClass = configClass,
+        methodName = getterName,
+        localsCount = 1,
+        smaliBody = """
+            const/4 v0, 0x1
+            return v0
+        """.trimIndent(),
+    )
+}
+
+internal val twitchGqlFilterBasePatch = bytecodePatch {
+    compatibleWith(TWITCH_COMPATIBILITY)
+    extendWith("extensions/twitch.mpe")
+
+    execute {
+        val s = OkHttpResolver.resolve(this)
+        patchGqlFilterBridge(s)
+        patchGqlFilterInterceptor(s)
+        installGqlFilterOnOkHttp(s)
+        hookRnFeedPreloadHolder()
+    }
+}
+
+private fun BytecodePatchContext.patchGqlFilterBridge(s: OkHttpSymbols) {
+    val bridge = mutableClassDefBy("${GQL_EXT_PKG}MorpheGqlFilterBridge;")
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawChainRequest",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.chainImplType}
+            iget-object v0, p0, ${s.chainRequestField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawChainProceed",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.chainImplType}
+            check-cast p1, ${s.requestType}
+            invoke-virtual {p0, p1}, ${s.chainProceedMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetRequestUrl",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            iget-object v0, p0, ${s.requestUrlField.ref()}
+            invoke-virtual {v0}, Ljava/lang/Object;->toString()Ljava/lang/String;
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetRequestMethod",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            iget-object v0, p0, ${s.requestMethodField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetRequestBody",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            iget-object v0, p0, ${s.requestBodyField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawReadRequestBodyBytes",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestBodyType}
+            new-instance v0, ${s.okioBufferType}
+            invoke-direct {v0}, ${s.okioBufferInitOwner}-><init>()V
+            invoke-virtual {p0, v0}, ${s.requestBodyWriteToMethod.ref()}
+            invoke-virtual {v0}, ${s.okioBufferReadByteArrayMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawNewRequestBuilder",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            invoke-virtual {p0}, ${s.requestNewBuilderMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetRequestBuilderHeaders",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestBuilderType}
+            iget-object v0, p0, ${s.requestBuilderHeadersField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawRemoveHeader",
+        localsCount = 0,
+        smaliBody = """
+            check-cast p0, ${s.headersBuilderType}
+            invoke-virtual {p0, p1}, ${s.headersBuilderRemoveAllMethod.ref()}
+            return-void
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawBuildRequest",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestBuilderType}
+            invoke-virtual {p0}, ${s.requestBuilderBuildMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetResponseCode",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseType}
+            iget v0, p0, ${s.responseCodeField.ref()}
+            return v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetResponseHeader",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseType}
+            iget-object v0, p0, ${s.responseHeadersField.ref()}
+            invoke-virtual {v0, p1}, ${s.headersGetMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetResponseBody",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseType}
+            iget-object v0, p0, ${s.responseBodyField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawReadResponseBodyBytes",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseBodyType}
+            invoke-virtual {p0}, ${s.responseBodyBytesMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetResponseBodyContentType",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseBodyType}
+            invoke-virtual {p0}, ${s.responseBodyContentTypeMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawCreateResponseBody",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p1, ${s.mediaTypeType}
+            invoke-static {p0, p1}, ${s.responseBodyCreateBytesMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawNewResponseBuilder",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseType}
+            invoke-virtual {p0}, ${s.responseNewBuilderMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetResponseBuilderHeaders",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseBuilderType}
+            iget-object v0, p0, ${s.responseBuilderHeadersField.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawSetResponseBuilderBody",
+        localsCount = 0,
+        smaliBody = """
+            check-cast p0, ${s.responseBuilderType}
+            check-cast p1, ${s.responseBodyType}
+            iput-object p1, p0, ${s.responseBuilderBodyField.ref()}
+            return-void
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawBuildResponse",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.responseBuilderType}
+            invoke-virtual {p0}, ${s.responseBuilderBuildMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+}
+
+private fun BytecodePatchContext.patchGqlFilterInterceptor(s: OkHttpSymbols) {
+    val cls = mutableClassDefBy("${GQL_EXT_PKG}MorpheGqlFilterInterceptor;")
+    if (s.interceptorInterfaceType !in cls.interfaces) {
+        cls.interfaces.add(s.interceptorInterfaceType)
+    }
+    addHelperMethod(
+        targetClass = cls,
+        name = s.interceptorInterceptMethodName,
+        paramTypes = listOf(s.chainInterfaceType),
+        returnType = s.responseType,
+        accessFlags = AccessFlags.PUBLIC.value,
+        localsCount = 1,
+        smaliBody = """
+            invoke-virtual {p0, p1}, ${cls.type}->interceptImpl(Ljava/lang/Object;)Ljava/lang/Object;
+            move-result-object v0
+            check-cast v0, ${s.responseType}
+            return-object v0
+        """.trimIndent(),
+    )
+}
+
+private fun BytecodePatchContext.installGqlFilterOnOkHttp(s: OkHttpSymbols) {
+    addHelperMethod(
+        targetClass = s.okHttpClientClass,
+        name = "morpheInstallGqlFilter",
+        paramTypes = listOf(s.okHttpBuilderType),
+        returnType = "V",
+        accessFlags = AccessFlags.PRIVATE.value or AccessFlags.STATIC.value,
+        localsCount = 1,
+        smaliBody = """
+            iget-object v0, p0, ${s.builderInterceptorsField.ref()}
+            invoke-static {v0}, ${GQL_EXT_PKG}MorpheGqlFilterHooks;->installOnBuilder(Ljava/util/List;)V
+            return-void
+        """.trimIndent(),
+    )
+    val firstInsn = s.okHttpClientCtor.instructions.firstOrNull()
+        ?: throw PatchException("Empty OkHttpClient.<init>(Builder)")
+    if (firstInsn.opcode != Opcode.INVOKE_DIRECT) {
+        throw PatchException("Unexpected first instruction in OkHttpClient.<init>: ${firstInsn.opcode}")
+    }
+    s.okHttpClientCtor.addInstructions(
+        1,
+        "invoke-static/range {p1 .. p1}, ${s.okHttpClientType}->morpheInstallGqlFilter(${s.okHttpBuilderType})V",
+    )
+}
+
+private fun BytecodePatchContext.hookRnFeedPreloadHolder() {
+    val holder = mutableClassDefByOrNull(
+        "Ltv/twitch/android/feature/discovery/feed/rn/feed/TwitchRNFeedPreloadHolder;",
+    ) ?: throw PatchException("TwitchRNFeedPreloadHolder not found")
+
+    // Filter consumeIfReady() result right after casting Deferred.getCompleted() to String.
+    val consumeIfReady = holder.methods.firstOrNull {
+        it.name == "consumeIfReady" && it.parameters.isEmpty() && it.returnType == "Ljava/lang/String;"
+    } ?: throw PatchException("TwitchRNFeedPreloadHolder.consumeIfReady() not found")
+    val consumeCastIdx = consumeIfReady.instructions.indexOfLast { ins ->
+        ins.opcode == Opcode.CHECK_CAST &&
+            ((ins as? ReferenceInstruction)?.reference as? TypeReference)?.type == "Ljava/lang/String;"
+    }
+    if (consumeCastIdx < 0) {
+        throw PatchException("String check-cast not found in TwitchRNFeedPreloadHolder.consumeIfReady()")
+    }
+    val consumeReg = (consumeIfReady.instructions[consumeCastIdx] as OneRegisterInstruction).registerA
+    consumeIfReady.addInstructions(
+        consumeCastIdx + 1,
+        """
+        invoke-static/range {v$consumeReg .. v$consumeReg}, ${GQL_EXT_PKG}GqlFeedFilter;->filterPreloadedFeedJson(Ljava/lang/String;)Ljava/lang/String;
+        move-result-object v$consumeReg
+        """.trimIndent(),
+    )
+
+    // Filter awaitPreload(...) result right after casting Deferred.await() to String.
+    val awaitPreload = holder.methods.firstOrNull {
+        it.name == "awaitPreload" && it.parameters.size == 1 && it.returnType == "Ljava/lang/Object;"
+    } ?: throw PatchException("TwitchRNFeedPreloadHolder.awaitPreload() not found")
+    val awaitCastIdx = awaitPreload.indexOfFirstInsn("String check-cast in awaitPreload") { ins ->
+        ins.opcode == Opcode.CHECK_CAST &&
+            ((ins as? ReferenceInstruction)?.reference as? TypeReference)?.type == "Ljava/lang/String;"
+    }
+    val awaitReg = (awaitPreload.instructions[awaitCastIdx] as OneRegisterInstruction).registerA
+    awaitPreload.addInstructions(
+        awaitCastIdx + 1,
+        """
+        invoke-static/range {v$awaitReg .. v$awaitReg}, ${GQL_EXT_PKG}GqlFeedFilter;->filterPreloadedFeedJson(Ljava/lang/String;)Ljava/lang/String;
+        move-result-object v$awaitReg
+        """.trimIndent(),
+    )
+}

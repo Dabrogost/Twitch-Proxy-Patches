@@ -1,0 +1,100 @@
+package app.dabrogost.extension.twitch.gql;
+
+import android.util.Log;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.GZIPInputStream;
+
+/**
+ * Application-level OkHttp interceptor that filters targeted Twitch GraphQL responses
+ * (Stories, Continue Watching, Offline Channels, Turbo Following Upsell, Promo Banners,
+ * Leaderboards, and Stream Extensions) for React Native and Native clients.
+ */
+public final class MorpheGqlFilterInterceptor {
+    public static final MorpheGqlFilterInterceptor INSTANCE = new MorpheGqlFilterInterceptor();
+
+    private MorpheGqlFilterInterceptor() {
+    }
+
+    public Object interceptImpl(Object chain) throws IOException {
+        Object originalRequest = MorpheGqlFilterBridge.chainRequest(chain);
+        if (!GqlFeedFilterConfig.isAnyFilterEnabled()) {
+            return MorpheGqlFilterBridge.chainProceed(chain, originalRequest);
+        }
+
+        String requestJson = null;
+        try {
+            String method = MorpheGqlFilterBridge.getRequestMethod(originalRequest);
+            String url = MorpheGqlFilterBridge.getRequestUrl(originalRequest);
+            if (!GqlFeedFilter.isTargetGqlRequest(method, url)) {
+                return MorpheGqlFilterBridge.chainProceed(chain, originalRequest);
+            }
+            byte[] reqBytes = MorpheGqlFilterBridge.readRequestBodyBytes(originalRequest);
+            if (reqBytes == null || reqBytes.length == 0) {
+                return MorpheGqlFilterBridge.chainProceed(chain, originalRequest);
+            }
+            String candidate = new String(reqBytes, StandardCharsets.UTF_8);
+            if (!GqlFeedFilter.shouldInspectRequest(candidate)) {
+                return MorpheGqlFilterBridge.chainProceed(chain, originalRequest);
+            }
+            requestJson = candidate;
+        } catch (Throwable t) {
+            Log.w(GqlFeedFilterConfig.TAG, "Failed checking GQL filter request; failing open", t);
+            return MorpheGqlFilterBridge.chainProceed(chain, originalRequest);
+        }
+
+        Object requestToSend;
+        try {
+            requestToSend = MorpheGqlFilterBridge.rebuildRequestWithoutAcceptEncoding(originalRequest);
+        } catch (Throwable t) {
+            requestToSend = originalRequest;
+        }
+
+        Object response = MorpheGqlFilterBridge.chainProceed(chain, requestToSend);
+        try {
+            int code = MorpheGqlFilterBridge.getResponseCode(response);
+            if (code < 200 || code >= 300) {
+                return response;
+            }
+            Object contentType = MorpheGqlFilterBridge.getResponseBodyContentType(response);
+            byte[] respBytes = readDecompressedBodyBytes(response);
+            if (respBytes == null || respBytes.length == 0) {
+                return response;
+            }
+            String respText = new String(respBytes, StandardCharsets.UTF_8);
+            String filtered = GqlFeedFilter.filterResponseJson(requestJson, respText);
+            byte[] outBytes = filtered != null
+                    ? filtered.getBytes(StandardCharsets.UTF_8)
+                    : respBytes;
+            return MorpheGqlFilterBridge.rebuildResponseWithBody(response, outBytes, contentType);
+        } catch (Throwable t) {
+            Log.w(GqlFeedFilterConfig.TAG, "Failed filtering GQL response; failing open", t);
+            return response;
+        }
+    }
+
+    private static byte[] readDecompressedBodyBytes(Object response) throws IOException {
+        byte[] raw = MorpheGqlFilterBridge.readResponseBodyBytes(response);
+        if (raw == null || raw.length == 0) {
+            return raw;
+        }
+        String encoding = MorpheGqlFilterBridge.getResponseHeader(response, "Content-Encoding");
+        boolean isGzip = "gzip".equalsIgnoreCase(encoding)
+                || (raw.length >= 2 && raw[0] == (byte) 0x1F && raw[1] == (byte) 0x8B);
+        if (!isGzip) {
+            return raw;
+        }
+        try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(raw));
+             ByteArrayOutputStream out = new ByteArrayOutputStream(raw.length * 2)) {
+            byte[] buf = new byte[4096];
+            int read;
+            while ((read = gis.read(buf)) != -1) {
+                out.write(buf, 0, read);
+            }
+            return out.toByteArray();
+        }
+    }
+}

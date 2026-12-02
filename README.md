@@ -1,17 +1,35 @@
 # Twitch Proxy Patches
 
-A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It adds a dedicated **Proxy** page to Twitch Settings and provides TTV LOL-style routing through a user-provided HTTPS proxy.
+A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provides TTV LOL-style HTTPS proxy routing, an AMOLED black theme, and Home/chat/player cleanup patches.
 
 **Supported package:** `tv.twitch.android.app`  
 **Suggested APK:** Twitch 32.1.0 (`3201006`) — the currently supported target.
 
-## Features
+## Included patches
 
-- Configure and test an HTTPS proxy from **Twitch Settings → Proxy**.
-- Route Twitch playback-token and HLS playlist requests through the configured proxy.
-- Keep video CDN segments and unrelated app traffic on their normal network route.
-- Mask the password in the settings field and encrypt saved proxy credentials with Android Keystore.
-- Remove the OAuth authorization header from the marked playback-token requests while retaining Twitch's other request headers.
+### Proxy & Theme
+- **Twitch HTTPS Proxy** — Adds **Twitch Settings → Proxy**, routes Twitch playback-token and HLS playlist requests through a user-provided HTTPS proxy while keeping video CDN segments direct, strips OAuth from playback-token requests, and encrypts saved credentials with Android Keystore.
+- **Twitch AMOLED Black** — Replaces Twitch's dark gray base and elevated surfaces (native + React Native) with pure `#000000`.
+
+### Home & Navigation
+- **Hide Stories** — Hides the Stories/Recaps shelf on Home/Following and disables Stories avatar rings.
+- **Hide Go Ad-Free popup** — Prevents Twitch's Go Ad-Free / Turbo startup upsell dialog from appearing.
+- **Hide Go Ad-Free / Turbo in Following** — Hides the Go Ad-Free / Turbo upsell button from the Following feed.
+- **Hide Continue Watching** — Hides the Continue Watching section from the Following feed.
+- **Hide Offline Channels** — Hides Offline Channels from the Following feed and Following drawer.
+
+### Appearance & Cleanup
+- **Hide Subscribe / Gift Sub / Bits controls above chat** — Hides Subscribe, Gift a Sub, Upgrade Sub, and Bits buttons above chat while keeping Follow and Notification controls.
+- **Hide Bits button** — Hides the Bits / Cheer button from portrait and landscape chat input bars.
+- **Hide gift leaderboard** — Hides the Gift Subs and Bits leaderboard above chat.
+- **Hide subscription and promotion banners** — Hides subscription, promotional, social gift sub, and post-ad Turbo upsell banners.
+- **Disable supported link disclaimer** — Opens external links directly without showing Twitch's external-link disclaimer dialog.
+
+### Player Controls
+- **Hide Create Clip button** — Hides the Create Clip button from live and VOD player overlays.
+- **Hide Cast button** — Hides the Cast button from live and VOD player overlays.
+- **Hide Live Share button** — Hides the Share button from the live player overlay.
+- **Hide stream extensions** — Hides Twitch stream extensions with individual toggles for extension icons, panels, and video overlays.
 
 The proxy is off until configured and enabled. It supports HTTPS proxies; SOCKS and plain HTTP proxies are not supported.
 
@@ -40,8 +58,14 @@ This repository provides patch source and `.mpp` bundles. It does not distribute
 
 ### Patch options
 
+**Twitch HTTPS Proxy**
 - **Default HTTPS proxy URL (`proxy-url`)** — Optional `https://host[:port]` value used to prefill the Proxy page. Leave credentials out of this build-time option; configure them on the Proxy page, where the saved password is encrypted with Android Keystore.
 - **Enable HTTPS proxy by default (`enabled-by-default`)** — Starts the proxy enabled when a valid default URL is supplied. Otherwise, configure and enable it in Twitch Settings.
+
+**Hide stream extensions**
+- **Hide extension icons (`hide-icons`, default: `true`)** — Hides extension icon buttons in chat and leaderboard headers.
+- **Hide extension panels (`hide-panels`, default: `true`)** — Hides extension panels in the theatre pager and vertical theatre.
+- **Hide video overlay extensions (`hide-video-overlays`, default: `true`)** — Hides video overlay and component extensions rendered over the stream player.
 
 ## Build from source
 
