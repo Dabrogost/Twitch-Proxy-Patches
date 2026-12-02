@@ -6,10 +6,12 @@ import org.json.JSONObject;
 import org.json.JSONTokener;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
- * Pure JSON classifier, batch splitter, and response splicer for Twitch Android GraphQL requests.
+ * Pure JSON classifier, batch splitter, and response splicer/scrubber for Twitch Android GraphQL
+ * requests.
  */
 public final class GqlPlaybackProcessor {
     public static final String MARKER_STRIP_AUTH = "X-Morphe-Strip-Auth";
@@ -21,6 +23,7 @@ public final class GqlPlaybackProcessor {
         PURE_PLAYBACK,
         HYBRID_THEATRE_PRELOAD,
         HYBRID_FEED_VAR,
+        HYBRID_DISCOVERY_PRELOAD,
         NORMAL
     }
 
@@ -28,6 +31,7 @@ public final class GqlPlaybackProcessor {
         PASS_THROUGH,
         STRIP_AUTH_ONLY,
         REWRITE_AUTH_ONLY,
+        SCRUB_DISCOVERY_RESPONSE,
         DUAL_FETCH_SINGLE_THEATRE,
         SPLIT_BATCH
     }
@@ -40,6 +44,7 @@ public final class GqlPlaybackProcessor {
         public final int[] authOrigIndices;
         public final int[] anonOrigIndices;
         public final boolean[] anonIsTheatreCompanion;
+        public final boolean[] scrubDiscoveryOrigIndices;
 
         Plan(
                 PlanMode mode,
@@ -48,7 +53,8 @@ public final class GqlPlaybackProcessor {
                 int totalBatchSize,
                 int[] authOrigIndices,
                 int[] anonOrigIndices,
-                boolean[] anonIsTheatreCompanion
+                boolean[] anonIsTheatreCompanion,
+                boolean[] scrubDiscoveryOrigIndices
         ) {
             this.mode = mode;
             this.rewrittenAuthBody = rewrittenAuthBody;
@@ -57,18 +63,23 @@ public final class GqlPlaybackProcessor {
             this.authOrigIndices = authOrigIndices;
             this.anonOrigIndices = anonOrigIndices;
             this.anonIsTheatreCompanion = anonIsTheatreCompanion;
+            this.scrubDiscoveryOrigIndices = scrubDiscoveryOrigIndices;
         }
 
         static Plan passThrough() {
-            return new Plan(PlanMode.PASS_THROUGH, null, null, 0, null, null, null);
+            return new Plan(PlanMode.PASS_THROUGH, null, null, 0, null, null, null, null);
         }
 
         static Plan stripAuthOnly() {
-            return new Plan(PlanMode.STRIP_AUTH_ONLY, null, null, 0, null, null, null);
+            return new Plan(PlanMode.STRIP_AUTH_ONLY, null, null, 0, null, null, null, null);
         }
 
         static Plan dualFetchSingleTheatre() {
-            return new Plan(PlanMode.DUAL_FETCH_SINGLE_THEATRE, null, null, 0, null, null, null);
+            return new Plan(PlanMode.DUAL_FETCH_SINGLE_THEATRE, null, null, 0, null, null, null, null);
+        }
+
+        static Plan scrubSingleDiscovery() {
+            return new Plan(PlanMode.SCRUB_DISCOVERY_RESPONSE, null, null, 0, null, null, null, null);
         }
     }
 
@@ -82,7 +93,10 @@ public final class GqlPlaybackProcessor {
             if (host == null) {
                 return false;
             }
-            String lowerHost = host.toLowerCase(Locale.ROOT);
+            String lowerHost = host.trim().toLowerCase(Locale.ROOT);
+            while (lowerHost.endsWith(".")) {
+                lowerHost = lowerHost.substring(0, lowerHost.length() - 1);
+            }
             if (!"gql.twitch.tv".equals(lowerHost)
                     && !"gql-1up7d8v0zlno210x.twitch.tv".equals(lowerHost)) {
                 return false;
@@ -108,6 +122,10 @@ public final class GqlPlaybackProcessor {
         if ("TheatrePortalPreloadQuery".equals(opName)
                 || opName.contains("TheatrePortalPreload")) {
             return OpKind.HYBRID_THEATRE_PRELOAD;
+        }
+
+        if ("MwebDiscoveryFeedPreloadQuery".equals(opName)) {
+            return OpKind.HYBRID_DISCOVERY_PRELOAD;
         }
 
         JSONObject variables = op.optJSONObject("variables");
@@ -162,13 +180,16 @@ public final class GqlPlaybackProcessor {
                 return Plan.stripAuthOnly();
             case HYBRID_THEATRE_PRELOAD:
                 return Plan.dualFetchSingleTheatre();
+            case HYBRID_DISCOVERY_PRELOAD:
+                return Plan.scrubSingleDiscovery();
             case HYBRID_FEED_VAR:
                 JSONObject sanitized = sanitizeFeedVarsCopy(op);
                 return new Plan(
                         PlanMode.REWRITE_AUTH_ONLY,
-                        sanitized.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        sanitized.toString().getBytes(StandardCharsets.UTF_8),
                         null,
                         0,
+                        null,
                         null,
                         null,
                         null
@@ -189,6 +210,8 @@ public final class GqlPlaybackProcessor {
         int pureCount = 0;
         int theatreCount = 0;
         int feedVarCount = 0;
+        int discoveryCount = 0;
+        boolean[] scrubDiscovery = new boolean[n];
 
         for (int i = 0; i < n; i++) {
             JSONObject obj = batch.optJSONObject(i);
@@ -200,29 +223,41 @@ public final class GqlPlaybackProcessor {
                 theatreCount++;
             } else if (kind == OpKind.HYBRID_FEED_VAR) {
                 feedVarCount++;
+            } else if (kind == OpKind.HYBRID_DISCOVERY_PRELOAD) {
+                discoveryCount++;
+                scrubDiscovery[i] = true;
             }
         }
 
-        if (pureCount == 0 && theatreCount == 0 && feedVarCount == 0) {
+        if (pureCount == 0 && theatreCount == 0 && feedVarCount == 0 && discoveryCount == 0) {
             return Plan.passThrough();
         }
         if (pureCount == n) {
             return Plan.stripAuthOnly();
         }
         if (pureCount == 0 && theatreCount == 0) {
-            JSONArray rewritten = new JSONArray();
-            for (int i = 0; i < n; i++) {
-                JSONObject obj = batch.optJSONObject(i);
-                rewritten.put(kinds[i] == OpKind.HYBRID_FEED_VAR ? sanitizeFeedVarsCopy(obj) : obj);
+            byte[] rewrittenBytes = null;
+            if (feedVarCount > 0) {
+                JSONArray rewritten = new JSONArray();
+                for (int i = 0; i < n; i++) {
+                    JSONObject obj = batch.optJSONObject(i);
+                    rewritten.put(kinds[i] == OpKind.HYBRID_FEED_VAR
+                            ? sanitizeFeedVarsCopy(obj)
+                            : (obj != null ? obj : batch.get(i)));
+                }
+                rewrittenBytes = rewritten.toString().getBytes(StandardCharsets.UTF_8);
             }
             return new Plan(
-                    PlanMode.REWRITE_AUTH_ONLY,
-                    rewritten.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    discoveryCount > 0
+                            ? PlanMode.SCRUB_DISCOVERY_RESPONSE
+                            : PlanMode.REWRITE_AUTH_ONLY,
+                    rewrittenBytes,
                     null,
                     n,
                     null,
                     null,
-                    null
+                    null,
+                    discoveryCount > 0 ? scrubDiscovery : null
             );
         }
 
@@ -264,12 +299,13 @@ public final class GqlPlaybackProcessor {
 
         return new Plan(
                 PlanMode.SPLIT_BATCH,
-                authBatch.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                anonBatch.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                authBatch.toString().getBytes(StandardCharsets.UTF_8),
+                anonBatch.toString().getBytes(StandardCharsets.UTF_8),
                 n,
                 finalAuthOrig,
                 anonOrig,
-                anonIsTheatre
+                anonIsTheatre,
+                discoveryCount > 0 ? scrubDiscovery : null
         );
     }
 
@@ -285,6 +321,97 @@ public final class GqlPlaybackProcessor {
             }
         }
         return copy;
+    }
+
+    /**
+     * Scrubs OAuth-bound {@code playbackAccessToken} fields from {@code FeedStream} entries in
+     * {@code MwebDiscoveryFeedPreloadQuery} responses so the Discovery feed preloader falls back
+     * to anonymous {@code StreamAccessTokenQuery} fetches through the proxy. Leaves
+     * {@code FeedClip}, user state, and all other fields untouched. Returns {@code null} if nothing
+     * was modified or on malformed input.
+     */
+    public static String scrubDiscoveryFeedResponse(String respJson, Plan plan) {
+        if (respJson == null) {
+            return null;
+        }
+        try {
+            Object parsed = new JSONTokener(respJson).nextValue();
+            if (parsed instanceof JSONObject) {
+                return scrubDiscoveryObject((JSONObject) parsed) ? parsed.toString() : null;
+            }
+            if (parsed instanceof JSONArray && plan != null
+                    && plan.scrubDiscoveryOrigIndices != null) {
+                JSONArray arr = (JSONArray) parsed;
+                boolean modified = false;
+                int limit = Math.min(arr.length(), plan.scrubDiscoveryOrigIndices.length);
+                for (int i = 0; i < limit; i++) {
+                    if (plan.scrubDiscoveryOrigIndices[i]) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item != null && scrubDiscoveryObject(item)) {
+                            modified = true;
+                        }
+                    }
+                }
+                return modified ? arr.toString() : null;
+            }
+        } catch (JSONException ignored) {
+        }
+        return null;
+    }
+
+    private static boolean scrubDiscoveryObject(JSONObject respObj) throws JSONException {
+        if (respObj == null) {
+            return false;
+        }
+        JSONObject data = respObj.optJSONObject("data");
+        if (data == null) {
+            return false;
+        }
+        JSONObject feedItems = data.optJSONObject("feedItems");
+        if (feedItems == null) {
+            return false;
+        }
+        JSONArray edges = feedItems.optJSONArray("edges");
+        if (edges == null) {
+            return false;
+        }
+        boolean modified = false;
+        for (int i = 0; i < edges.length(); i++) {
+            JSONObject edge = edges.optJSONObject(i);
+            if (edge == null) {
+                continue;
+            }
+            JSONObject node = edge.optJSONObject("node");
+            if (node == null) {
+                continue;
+            }
+            if (scrubFeedStreamNode(node)) {
+                modified = true;
+            }
+            // Also check FeedShelf.items[] which can contain FeedStream cards.
+            JSONArray shelfItems = node.optJSONArray("items");
+            if (shelfItems != null) {
+                for (int j = 0; j < shelfItems.length(); j++) {
+                    JSONObject shelfItem = shelfItems.optJSONObject(j);
+                    if (shelfItem != null && scrubFeedStreamNode(shelfItem)) {
+                        modified = true;
+                    }
+                }
+            }
+        }
+        return modified;
+    }
+
+    private static boolean scrubFeedStreamNode(JSONObject node) throws JSONException {
+        if (!"FeedStream".equals(node.optString("__typename", ""))) {
+            return false;
+        }
+        JSONObject content = node.optJSONObject("content");
+        if (content == null || content.optJSONObject("playbackAccessToken") == null) {
+            return false;
+        }
+        content.put("playbackAccessToken", JSONObject.NULL);
+        return true;
     }
 
     /**
@@ -362,7 +489,15 @@ public final class GqlPlaybackProcessor {
 
             Object[] merged = new Object[plan.totalBatchSize];
             for (int i = 0; i < plan.authOrigIndices.length; i++) {
-                merged[plan.authOrigIndices[i]] = authArr.get(i);
+                int origIdx = plan.authOrigIndices[i];
+                Object item = authArr.get(i);
+                if (plan.scrubDiscoveryOrigIndices != null
+                        && origIdx < plan.scrubDiscoveryOrigIndices.length
+                        && plan.scrubDiscoveryOrigIndices[origIdx]
+                        && item instanceof JSONObject) {
+                    scrubDiscoveryObject((JSONObject) item);
+                }
+                merged[origIdx] = item;
             }
             for (int i = 0; i < plan.anonOrigIndices.length; i++) {
                 int origIdx = plan.anonOrigIndices[i];

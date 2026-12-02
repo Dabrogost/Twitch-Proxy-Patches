@@ -49,13 +49,14 @@ public final class SplitTunnelProxySelector extends ProxySelector {
         if ("gql.twitch.tv".equals(h) || "gql-1up7d8v0zlno210x.twitch.tv".equals(h)) {
             return true;
         }
-        if ("usher.ttvnw.net".equals(h)) {
+        if ("usher.ttvnw.net".equals(h) || h.endsWith(".usher.ttvnw.net")) {
             return true;
         }
         if (h.endsWith(".playlist.ttvnw.net")) {
             return true;
         }
-        if (h.startsWith("video-weaver.") && h.endsWith(".hls.ttvnw.net")) {
+        if (h.startsWith("video-weaver.")
+                && (h.endsWith(".hls.ttvnw.net") || h.endsWith(".hls.live-video.net"))) {
             return true;
         }
         if (h.endsWith(".playlist.live-video.net")) {

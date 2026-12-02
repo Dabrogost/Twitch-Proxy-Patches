@@ -28,7 +28,8 @@ public final class MorpheGqlAppInterceptor {
         }
 
         GqlPlaybackProcessor.Plan plan;
-        Object contentType;
+        Object contentType = null;
+        byte[] reqBytes = null;
         try {
             String method = OkHttpBridge.getRequestMethod(originalRequest);
             String url = OkHttpBridge.getRequestUrl(originalRequest);
@@ -36,7 +37,7 @@ public final class MorpheGqlAppInterceptor {
                 return OkHttpBridge.chainProceed(chain, originalRequest);
             }
             contentType = OkHttpBridge.getRequestBodyContentType(originalRequest);
-            byte[] reqBytes = OkHttpBridge.readRequestBodyBytes(originalRequest);
+            reqBytes = OkHttpBridge.readRequestBodyBytes(originalRequest);
             if (reqBytes == null || reqBytes.length == 0) {
                 return OkHttpBridge.chainProceed(chain, originalRequest);
             }
@@ -44,15 +45,18 @@ public final class MorpheGqlAppInterceptor {
             plan = GqlPlaybackProcessor.analyzeRequestBody(jsonText);
         } catch (Throwable t) {
             Log.w(ProxyConfig.TAG, "Failed analyzing GQL request; failing open", t);
-            return OkHttpBridge.chainProceed(chain, originalRequest);
+            return OkHttpBridge.chainProceed(
+                    chain,
+                    rebuildFailOpenRequest(originalRequest, reqBytes, contentType)
+            );
         }
 
         switch (plan.mode) {
             case STRIP_AUTH_ONLY: {
                 Object anonReq = OkHttpBridge.rebuildRequest(
                         originalRequest,
-                        null,
-                        null,
+                        reqBytes,
+                        contentType,
                         true,
                         true,
                         false,
@@ -74,24 +78,80 @@ public final class MorpheGqlAppInterceptor {
                 return OkHttpBridge.chainProceed(chain, rewrittenReq);
             }
 
+            case SCRUB_DISCOVERY_RESPONSE:
+                return handleScrubDiscoveryResponse(
+                        chain, originalRequest, reqBytes, contentType, plan);
+
             case DUAL_FETCH_SINGLE_THEATRE:
-                return handleDualFetchTheatrePreload(chain, originalRequest);
+                return handleDualFetchTheatrePreload(chain, originalRequest, reqBytes, contentType);
 
             case SPLIT_BATCH:
-                return handleSplitBatch(chain, originalRequest, contentType, plan);
+                return handleSplitBatch(chain, originalRequest, reqBytes, contentType, plan);
 
             case PASS_THROUGH:
             default:
-                return OkHttpBridge.chainProceed(chain, originalRequest);
+                return OkHttpBridge.chainProceed(
+                        chain,
+                        rebuildFailOpenRequest(originalRequest, reqBytes, contentType)
+                );
         }
     }
 
-    private static Object handleDualFetchTheatrePreload(Object chain, Object originalRequest)
-            throws IOException {
+    private static Object handleScrubDiscoveryResponse(
+            Object chain,
+            Object originalRequest,
+            byte[] reqBytes,
+            Object contentType,
+            GqlPlaybackProcessor.Plan plan
+    ) throws IOException {
+        byte[] bodyToSend = plan.rewrittenAuthBody != null ? plan.rewrittenAuthBody : reqBytes;
         Object authReq = OkHttpBridge.rebuildRequest(
                 originalRequest,
-                null,
-                null,
+                bodyToSend,
+                contentType,
+                false,
+                false,
+                false,
+                true
+        );
+
+        Object authResp = OkHttpBridge.chainProceed(chain, authReq);
+        int authCode = OkHttpBridge.getResponseCode(authResp);
+        if (authCode < 200 || authCode >= 300) {
+            return authResp;
+        }
+
+        Object respContentType = OkHttpBridge.getResponseBodyContentType(authResp);
+        byte[] rawAuthBytes = readDecompressedBodyBytes(authResp);
+        if (rawAuthBytes == null) {
+            return authResp;
+        }
+
+        byte[] finalBytes = rawAuthBytes;
+        try {
+            String scrubbed = GqlPlaybackProcessor.scrubDiscoveryFeedResponse(
+                    new String(rawAuthBytes, StandardCharsets.UTF_8),
+                    plan
+            );
+            if (scrubbed != null) {
+                finalBytes = scrubbed.getBytes(StandardCharsets.UTF_8);
+            }
+        } catch (Throwable t) {
+            Log.w(ProxyConfig.TAG, "Failed scrubbing discovery feed response; keeping original", t);
+        }
+        return OkHttpBridge.rebuildResponseWithBody(authResp, finalBytes, respContentType);
+    }
+
+    private static Object handleDualFetchTheatrePreload(
+            Object chain,
+            Object originalRequest,
+            byte[] reqBytes,
+            Object contentType
+    ) throws IOException {
+        Object authReq = OkHttpBridge.rebuildRequest(
+                originalRequest,
+                reqBytes,
+                contentType,
                 false,
                 false,
                 false,
@@ -99,8 +159,8 @@ public final class MorpheGqlAppInterceptor {
         );
         Object anonReq = OkHttpBridge.rebuildRequest(
                 originalRequest,
-                null,
-                null,
+                reqBytes,
+                contentType,
                 true,
                 true,
                 false,
@@ -148,6 +208,7 @@ public final class MorpheGqlAppInterceptor {
     private static Object handleSplitBatch(
             Object chain,
             Object originalRequest,
+            byte[] reqBytes,
             Object contentType,
             GqlPlaybackProcessor.Plan plan
     ) throws IOException {
@@ -211,9 +272,32 @@ public final class MorpheGqlAppInterceptor {
             OkHttpBridge.closeResponse(anonResp);
         }
 
-        // Fail open: replay the unsplit original request rather than returning truncated array length.
+        // Fail open: replay a fresh buffered copy of the unsplit original request rather than
+        // returning a truncated array length or a potentially consumed one-shot RequestBody.
         OkHttpBridge.closeResponse(authResp);
-        return OkHttpBridge.chainProceed(chain, originalRequest);
+        return OkHttpBridge.chainProceed(
+                chain,
+                rebuildFailOpenRequest(originalRequest, reqBytes, contentType)
+        );
+    }
+
+    private static Object rebuildFailOpenRequest(
+            Object originalRequest,
+            byte[] reqBytes,
+            Object contentType
+    ) {
+        if (reqBytes == null) {
+            return originalRequest;
+        }
+        return OkHttpBridge.rebuildRequest(
+                originalRequest,
+                reqBytes,
+                contentType,
+                false,
+                false,
+                false,
+                false
+        );
     }
 
     private static byte[] readDecompressedBodyBytes(Object response) throws IOException {

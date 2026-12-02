@@ -17,6 +17,7 @@ public class GqlPlaybackProcessorTest {
     @Test
     public void targetsOnlyPostGqlEndpoint() {
         assertTrue(GqlPlaybackProcessor.isTargetGqlRequest("POST", "https://gql.twitch.tv/gql"));
+        assertTrue(GqlPlaybackProcessor.isTargetGqlRequest("POST", "https://gql.twitch.tv./gql"));
         assertTrue(GqlPlaybackProcessor.isTargetGqlRequest("post", "https://gql.twitch.tv/gql?foo=1"));
         assertFalse(GqlPlaybackProcessor.isTargetGqlRequest("GET", "https://gql.twitch.tv/gql"));
         assertFalse(GqlPlaybackProcessor.isTargetGqlRequest("POST", "https://gql.twitch.tv/integrity"));
@@ -72,12 +73,67 @@ public class GqlPlaybackProcessorTest {
         assertFalse(rewritten.getJSONObject("variables").getBoolean("includePlaybackAccessToken"));
         assertEquals(10, rewritten.getJSONObject("variables").getInt("first"));
 
+        GqlPlaybackProcessor.Plan browsePlan = GqlPlaybackProcessor.analyzeRequestBody(
+                "{\"operationName\":\"BrowseCategoryStreams\",\"variables\":{\"withPreviewToken\":true,\"limit\":20}}"
+        );
+        assertEquals(GqlPlaybackProcessor.PlanMode.REWRITE_AUTH_ONLY, browsePlan.mode);
+        JSONObject browseRewritten = new JSONObject(
+                new String(browsePlan.rewrittenAuthBody, StandardCharsets.UTF_8)
+        );
+        assertFalse(browseRewritten.getJSONObject("variables").getBoolean("withPreviewToken"));
+        assertEquals(20, browseRewritten.getJSONObject("variables").getInt("limit"));
+
         assertEquals(
                 GqlPlaybackProcessor.PlanMode.DUAL_FETCH_SINGLE_THEATRE,
                 GqlPlaybackProcessor.analyzeRequestBody(
                         "{\"operationName\":\"TheatrePortalPreloadQuery\",\"variables\":{\"channelLogin\":\"shroud\"}}"
                 ).mode
         );
+
+        assertEquals(
+                GqlPlaybackProcessor.PlanMode.SCRUB_DISCOVERY_RESPONSE,
+                GqlPlaybackProcessor.analyzeRequestBody(
+                        "{\"operationName\":\"MwebDiscoveryFeedPreloadQuery\",\"variables\":{}}"
+                ).mode
+        );
+    }
+
+    @Test
+    public void scrubsDiscoveryFeedStreamTokensWhileKeepingClipsAndUserData() throws Exception {
+        String discoveryResp = "{"
+                + "\"data\":{"
+                + "  \"currentUser\":{\"id\":\"42\"},"
+                + "  \"feedItems\":{"
+                + "    \"edges\":["
+                + "      {\"node\":{\"__typename\":\"FeedStream\",\"content\":{\"id\":\"s1\",\"playbackAccessToken\":{\"value\":\"auth_tok\",\"signature\":\"auth_sig\"}}}},"
+                + "      {\"node\":{\"__typename\":\"FeedClip\",\"content\":{\"id\":\"c1\",\"playbackAccessToken\":{\"value\":\"clip_tok\",\"signature\":\"clip_sig\"}}}},"
+                + "      {\"node\":{\"__typename\":\"FeedShelf\",\"items\":["
+                + "        {\"__typename\":\"FeedStream\",\"content\":{\"id\":\"s2\",\"playbackAccessToken\":{\"value\":\"shelf_tok\",\"signature\":\"shelf_sig\"}}}"
+                + "      ]}}"
+                + "    ]"
+                + "  }"
+                + "}}";
+
+        GqlPlaybackProcessor.Plan plan = GqlPlaybackProcessor.analyzeRequestBody(
+                "{\"operationName\":\"MwebDiscoveryFeedPreloadQuery\",\"variables\":{}}"
+        );
+        String scrubbed = GqlPlaybackProcessor.scrubDiscoveryFeedResponse(discoveryResp, plan);
+        assertNotNull(scrubbed);
+
+        JSONObject root = new JSONObject(scrubbed);
+        JSONObject data = root.getJSONObject("data");
+        assertEquals("42", data.getJSONObject("currentUser").getString("id"));
+        JSONArray edges = data.getJSONObject("feedItems").getJSONArray("edges");
+        // FeedStream token scrubbed (optJSONObject returns null)
+        assertNull(edges.getJSONObject(0).getJSONObject("node")
+                .getJSONObject("content").optJSONObject("playbackAccessToken"));
+        // FeedClip token untouched
+        assertEquals("clip_sig", edges.getJSONObject(1).getJSONObject("node")
+                .getJSONObject("content").getJSONObject("playbackAccessToken").getString("signature"));
+        // FeedShelf nested FeedStream token scrubbed
+        assertNull(edges.getJSONObject(2).getJSONObject("node")
+                .getJSONArray("items").getJSONObject(0)
+                .getJSONObject("content").optJSONObject("playbackAccessToken"));
     }
 
     @Test
@@ -111,18 +167,19 @@ public class GqlPlaybackProcessorTest {
     }
 
     @Test
-    public void splitsAndMergesMixedBatchPreservingExactIndices() throws Exception {
+    public void splitsAndMergesMixedBatchPreservingExactIndicesAndDiscoveryScrub() throws Exception {
         String batch = "["
                 + "{\"operationName\":\"Shelves\",\"variables\":{}},"
                 + "{\"operationName\":\"PrefetchPlaybackAccessToken\",\"variables\":{\"channel\":\"a\"}},"
                 + "{\"operationName\":\"TheatrePortalPreloadQuery\",\"variables\":{\"channel\":\"b\"}},"
                 + "{\"operationName\":\"FeedItems\",\"variables\":{\"includePlaybackAccessToken\":true}},"
-                + "{\"operationName\":\"StreamAccessTokenQuery\",\"variables\":{\"channel\":\"c\"}}"
+                + "{\"operationName\":\"StreamAccessTokenQuery\",\"variables\":{\"channel\":\"c\"}},"
+                + "{\"operationName\":\"MwebDiscoveryFeedPreloadQuery\",\"variables\":{}}"
                 + "]";
 
         GqlPlaybackProcessor.Plan plan = GqlPlaybackProcessor.analyzeRequestBody(batch);
         assertEquals(GqlPlaybackProcessor.PlanMode.SPLIT_BATCH, plan.mode);
-        assertEquals(5, plan.totalBatchSize);
+        assertEquals(6, plan.totalBatchSize);
 
         JSONArray authBatch = new JSONArray(
                 new String(plan.rewrittenAuthBody, StandardCharsets.UTF_8)
@@ -130,14 +187,15 @@ public class GqlPlaybackProcessorTest {
         JSONArray anonBatch = new JSONArray(
                 new String(plan.anonBatchBody, StandardCharsets.UTF_8)
         );
-        // Auth batch has index 0 (Shelves), index 2 (TheatrePortalPreloadQuery), index 3 (FeedItems w/ false)
-        assertEquals(3, authBatch.length());
+        // Auth batch: 0 (Shelves), 2 (Theatre), 3 (FeedItems w/ false), 5 (MwebDiscoveryFeedPreloadQuery)
+        assertEquals(4, authBatch.length());
         assertEquals("Shelves", authBatch.getJSONObject(0).getString("operationName"));
         assertEquals("TheatrePortalPreloadQuery", authBatch.getJSONObject(1).getString("operationName"));
         assertEquals("FeedItems", authBatch.getJSONObject(2).getString("operationName"));
         assertFalse(authBatch.getJSONObject(2).getJSONObject("variables").getBoolean("includePlaybackAccessToken"));
+        assertEquals("MwebDiscoveryFeedPreloadQuery", authBatch.getJSONObject(3).getString("operationName"));
 
-        // Anon batch has index 1 (Prefetch), index 2 companion (Theatre), index 4 (StreamAccessTokenQuery)
+        // Anon batch: 1 (Prefetch), 2 companion (Theatre), 4 (StreamAccessTokenQuery)
         assertEquals(3, anonBatch.length());
         assertEquals("PrefetchPlaybackAccessToken", anonBatch.getJSONObject(0).getString("operationName"));
         assertEquals("TheatrePortalPreloadQuery", anonBatch.getJSONObject(1).getString("operationName"));
@@ -146,7 +204,8 @@ public class GqlPlaybackProcessorTest {
         String authResp = "["
                 + "{\"data\":{\"shelves\":\"logged_in\"}},"
                 + "{\"data\":{\"streamPlaybackAccessToken\":{\"value\":\"u\",\"signature\":\"old_sig\"},\"user\":{\"self\":{\"follow\":true}}}},"
-                + "{\"data\":{\"feed\":[\"ok\"]}}"
+                + "{\"data\":{\"feed\":[\"ok\"]}},"
+                + "{\"data\":{\"feedItems\":{\"edges\":[{\"node\":{\"__typename\":\"FeedStream\",\"content\":{\"playbackAccessToken\":{\"value\":\"v\",\"signature\":\"s\"}}}}]}}}"
                 + "]";
         String anonResp = "["
                 + "{\"data\":{\"streamPlaybackAccessToken\":{\"value\":\"null_p\",\"signature\":\"sig_p\"}}},"
@@ -157,7 +216,7 @@ public class GqlPlaybackProcessorTest {
         String mergedStr = GqlPlaybackProcessor.mergeBatchResponses(authResp, anonResp, plan);
         assertNotNull(mergedStr);
         JSONArray merged = new JSONArray(mergedStr);
-        assertEquals(5, merged.length());
+        assertEquals(6, merged.length());
         assertEquals("logged_in", merged.getJSONObject(0).getJSONObject("data").getString("shelves"));
         assertEquals("sig_p", merged.getJSONObject(1).getJSONObject("data").getJSONObject("streamPlaybackAccessToken").getString("signature"));
         JSONObject mergedTheatre = merged.getJSONObject(2).getJSONObject("data");
@@ -165,6 +224,10 @@ public class GqlPlaybackProcessorTest {
         assertTrue(mergedTheatre.getJSONObject("user").getJSONObject("self").getBoolean("follow"));
         assertEquals("ok", merged.getJSONObject(3).getJSONObject("data").getJSONArray("feed").getString(0));
         assertEquals("sig_s", merged.getJSONObject(4).getJSONObject("data").getJSONObject("streamPlaybackAccessToken").getString("signature"));
+        assertNull(merged.getJSONObject(5).getJSONObject("data")
+                .getJSONObject("feedItems").getJSONArray("edges")
+                .getJSONObject(0).getJSONObject("node")
+                .getJSONObject("content").optJSONObject("playbackAccessToken"));
 
         assertNull(GqlPlaybackProcessor.mergeBatchResponses("[{}]", anonResp, plan));
     }

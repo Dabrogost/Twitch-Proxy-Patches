@@ -3,6 +3,7 @@ package app.dabrogost.patches.twitch.proxy
 import app.dabrogost.patches.shared.Constants.TWITCH_COMPATIBILITY
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
+import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.booleanOption
 import app.morphe.patcher.patch.bytecodePatch
@@ -23,10 +24,12 @@ import com.android.tools.smali.dexlib2.immutable.ImmutableMethodParameter
 
 private const val EXTENSION_PKG = "Lapp/dabrogost/extension/twitch/proxy/"
 
+private val SUPPORTED_PROXY_SCHEMES = setOf("https", "http", "socks5", "socks5h", "socks4a", "socks4")
+
 @Suppress("unused")
 val twitchHttpsProxyPatch = bytecodePatch(
-    name = "Twitch HTTPS Proxy",
-    description = "Provides TTV LOL-style routing with a user-provided HTTPS proxy: sends Twitch playback-token and HLS playlist requests through the proxy, keeps video CDN segments direct, and strips OAuth authorization from playback-token requests.",
+    name = "Twitch Proxy",
+    description = "Provides TTV LOL-style split-tunnel routing with a user-provided proxy (HTTPS, HTTP, SOCKS5, SOCKS5h, SOCKS4a, or SOCKS4): routes Twitch playback-token and HLS playlist requests through the proxy, keeps video CDN segments direct, and strips OAuth authorization from playback-token requests.",
     default = true,
 ) {
     compatibleWith(TWITCH_COMPATIBILITY)
@@ -35,23 +38,23 @@ val twitchHttpsProxyPatch = bytecodePatch(
     val proxyUrlOption = stringOption(
         key = "proxy-url",
         default = "",
-        title = "Default HTTPS proxy URL",
-        description = "Optional default https://[user:pass@]host[:port] proxy URL pre-populated in Twitch Settings -> Proxy.",
+        title = "Default proxy URL",
+        description = "Optional default proxy URL (https://, http://, socks5://, socks5h://, socks4a://, or socks4://) pre-populated in Twitch Settings -> Proxy.",
     )
 
     val enabledByDefaultOption = booleanOption(
         key = "enabled-by-default",
         default = false,
-        title = "Enable HTTPS proxy by default",
-        description = "Enable the split-tunnel HTTPS proxy automatically on first launch (requires a valid default HTTPS proxy URL).",
+        title = "Enable proxy by default",
+        description = "Enable the split-tunnel proxy automatically on first launch (requires a valid default proxy URL).",
     )
 
     execute {
         val defaultUrl = proxyUrlOption.value?.trim().orEmpty()
         val defaultEnabled = enabledByDefaultOption.value == true
 
-        if (defaultUrl.isNotEmpty() && !defaultUrl.startsWith("https://", ignoreCase = true)) {
-            throw PatchException("Invalid proxy-url '$defaultUrl': must start with https://")
+        if (defaultUrl.isNotEmpty()) {
+            validateProxyUrlOption(defaultUrl)
         }
         if (defaultEnabled && defaultUrl.isEmpty()) {
             throw PatchException("enabled-by-default=true requires a non-empty proxy-url option")
@@ -64,6 +67,34 @@ val twitchHttpsProxyPatch = bytecodePatch(
         patchInterceptor("${EXTENSION_PKG}MorpheGqlAppInterceptor;", s)
         patchInterceptor("${EXTENSION_PKG}MorpheAuthStripNetworkInterceptor;", s)
         installTargetHooks(s)
+    }
+}
+
+private fun validateProxyUrlOption(url: String) {
+    val sep = url.indexOf("://")
+    if (sep <= 0) {
+        throw PatchException(
+            "Invalid proxy-url '$url': must start with https://, http://, socks5://, socks5h://, socks4a://, or socks4://",
+        )
+    }
+    val scheme = url.substring(0, sep).lowercase()
+    if (scheme !in SUPPORTED_PROXY_SCHEMES) {
+        throw PatchException(
+            "Unsupported proxy-url scheme '$scheme://': supported schemes are ${SUPPORTED_PROXY_SCHEMES.joinToString(", ")}",
+        )
+    }
+    val rest = url.substring(sep + 3)
+    val authorityEnd = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }.let {
+        if (it < 0) rest.length else it
+    }
+    val authority = rest.substring(0, authorityEnd)
+    val trailing = rest.substring(authorityEnd)
+    if (trailing.isNotEmpty() && trailing != "/") {
+        throw PatchException("Invalid proxy-url '$url': must not contain a path, query, or fragment")
+    }
+    val hostPort = authority.substringAfterLast('@')
+    if (hostPort.isEmpty()) {
+        throw PatchException("Invalid proxy-url '$url': host is missing")
     }
 }
 
@@ -558,7 +589,10 @@ private fun app.morphe.patcher.patch.BytecodePatchContext.installTargetHooks(s: 
         """.trimIndent(),
     )
 
-    // 3. Upgrade TCP socket with outer TLS when connected to configured HTTPS proxy
+    // 3. Hook RealConnection.connectSocket for BOTH:
+    //    (a) post-connect: unwrap SocksProxySocket to native OS socket or wrap HTTPS proxy in outer TLS,
+    //    (b) pre-connect: replace `new Socket(proxy)` for SOCKS routes with our RFC 1928/1929 SocksProxySocket.
+    //    Apply in descending instruction index order so earlier indices stay exact.
     addHelperMethod(
         targetClass = s.realConnectionClass,
         name = "morpheUpgradeSocket",
@@ -590,6 +624,17 @@ private fun app.morphe.patcher.patch.BytecodePatchContext.installTargetHooks(s: 
         invoke-static {p0, v${s.connectSocketRegister}}, ${s.realConnectionType}->morpheUpgradeSocket(${s.realConnectionType}Ljava/net/Socket;)Ljava/net/Socket;
         move-result-object v${s.connectSocketRegister}
         """.trimIndent(),
+    )
+
+    val createSocksInvoke = if (s.socksProxyRegister < 16) {
+        "invoke-static {v${s.socksProxyRegister}}, ${EXTENSION_PKG}HttpsProxyTlsHelper;->createSocksSocket(Ljava/net/Proxy;)Ljava/net/Socket;"
+    } else {
+        "invoke-static/range {v${s.socksProxyRegister} .. v${s.socksProxyRegister}}, ${EXTENSION_PKG}HttpsProxyTlsHelper;->createSocksSocket(Ljava/net/Proxy;)Ljava/net/Socket;"
+    }
+    s.realConnectionConnectSocket.replaceInstruction(s.socksSocketNewIndex, createSocksInvoke)
+    s.realConnectionConnectSocket.replaceInstruction(
+        s.socksSocketInitIndex,
+        "move-result-object v${s.socksSocketRegister}",
     )
 
     // 4. Add preemptive Basic Proxy-Authorization to OkHttp's CONNECT tunnel request

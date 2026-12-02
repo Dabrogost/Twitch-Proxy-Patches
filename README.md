@@ -1,6 +1,6 @@
 # Twitch Proxy Patches
 
-A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provides TTV LOL-style HTTPS proxy routing, an AMOLED black theme, and Home/chat/player cleanup patches.
+A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provides TTV LOL-style split-tunnel proxy routing (HTTPS, HTTP, SOCKS5/SOCKS5h, and SOCKS4/SOCKS4a), an AMOLED black theme, and Home/chat/player cleanup patches.
 
 **Supported package:** `tv.twitch.android.app`  
 **Suggested APK:** Twitch 32.1.0 (`3201006`) — the currently supported target.
@@ -8,7 +8,7 @@ A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provide
 ## Included patches
 
 ### Proxy & Theme
-- **Twitch HTTPS Proxy** — Adds **Twitch Settings → Proxy**, routes Twitch playback-token and HLS playlist requests through a user-provided HTTPS proxy while keeping video CDN segments direct, strips OAuth from playback-token requests, and encrypts saved credentials with Android Keystore.
+- **Twitch Proxy** — Adds **Twitch Settings → Proxy**, routes Twitch playback-token and HLS playlist requests through a user-provided HTTPS, HTTP, SOCKS5/SOCKS5h, or SOCKS4/SOCKS4a proxy while keeping video CDN segments direct, strips OAuth from playback-token requests, and encrypts saved credentials with Android Keystore.
 - **Twitch AMOLED Black** — Replaces Twitch's dark gray base and elevated surfaces (native + React Native) with pure `#000000`.
 
 ### Home & Navigation
@@ -31,7 +31,7 @@ A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provide
 - **Hide Live Share button** — Hides the Share button from the live player overlay.
 - **Hide stream extensions** — Hides Twitch stream extensions with individual toggles for extension icons, panels, and video overlays.
 
-The proxy is off until configured and enabled. It supports HTTPS proxies; SOCKS and plain HTTP proxies are not supported.
+The proxy is off until configured and enabled. It supports `https://`, `http://`, `socks5://`, `socks5h://`, `socks4a://`, and `socks4://` proxies (with authentication and remote DNS for SOCKS5/SOCKS5h and SOCKS4a).
 
 ## Installation
 
@@ -51,16 +51,16 @@ This repository is private, so Morphe Manager may not be able to fetch it as a r
 
 1. Obtain an unmodified Twitch APKM matching the supported package and version.
 2. Build the `.mpp` bundle below, or download it from a successful GitHub Actions run.
-3. In Morphe tooling, apply **Twitch HTTPS Proxy** to the APKM and build the patched app.
-4. Install the patched app, open **Settings → Proxy**, enter your HTTPS proxy details, and use **Test** before saving.
+3. In Morphe tooling, apply **Twitch Proxy** to the APKM and build the patched app.
+4. Install the patched app, open **Settings → Proxy**, select your protocol and enter your proxy details (or paste a full proxy URL), and use **Test** before saving.
 
 This repository provides patch source and `.mpp` bundles. It does not distribute a patched Twitch APK. Run **Publish Twitch Proxy Patches** from GitHub Actions to build a versioned release and update Morphe's source metadata.
 
 ### Patch options
 
-**Twitch HTTPS Proxy**
-- **Default HTTPS proxy URL (`proxy-url`)** — Optional `https://host[:port]` value used to prefill the Proxy page. Leave credentials out of this build-time option; configure them on the Proxy page, where the saved password is encrypted with Android Keystore.
-- **Enable HTTPS proxy by default (`enabled-by-default`)** — Starts the proxy enabled when a valid default URL is supplied. Otherwise, configure and enable it in Twitch Settings.
+**Twitch Proxy**
+- **Default proxy URL (`proxy-url`)** — Optional `https://`, `http://`, `socks5://`, `socks5h://`, `socks4a://`, or `socks4://` URL used to prefill the Proxy page. Leave credentials out of this build-time option; configure them on the Proxy page, where the saved password is encrypted with Android Keystore.
+- **Enable proxy by default (`enabled-by-default`)** — Starts the proxy enabled when a valid default URL is supplied. Otherwise, configure and enable it in Twitch Settings.
 
 **Hide stream extensions**
 - **Hide extension icons (`hide-icons`, default: `true`)** — Hides extension icon buttons in chat and leaderboard headers.
@@ -91,7 +91,7 @@ Windows:
 
 - Only Twitch Android 32.1.0 (`3201006`) is currently supported. A Twitch app update may require new patch compatibility work.
 - Only the listed playback-token and playlist hosts use the proxy. Video CDN segments remain direct.
-- The proxy must support HTTPS CONNECT tunneling to Twitch's playback and playlist hosts.
+- HTTP/HTTPS proxies must support HTTP `CONNECT` tunneling to Twitch's playback and playlist hosts; SOCKS proxies must support TCP `CONNECT`.
 
 Report issues in [GitHub Issues](https://github.com/Dabrogost/Twitch-Proxy-Patches/issues).
 

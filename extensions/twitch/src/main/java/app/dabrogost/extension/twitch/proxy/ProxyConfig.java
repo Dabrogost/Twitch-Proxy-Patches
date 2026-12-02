@@ -6,11 +6,15 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.Key;
+import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -18,15 +22,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.security.GeneralSecurityException;
-import java.security.KeyStore;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Runtime configuration and connection pool registry for Twitch selective HTTPS proxy routing.
+ * Runtime configuration and connection pool registry for Twitch selective proxy routing
+ * (HTTPS, HTTP, SOCKS5, SOCKS5h, SOCKS4a, and SOCKS4).
  */
 public final class ProxyConfig {
     static final String TAG = "MorpheTwitchProxy";
@@ -34,6 +37,7 @@ public final class ProxyConfig {
     private static final String PREFS_NAME = "morphe_twitch_proxy";
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_PROXY_URL = "proxy_url";
+    private static final String KEY_PROXY_SCHEME = "proxy_scheme";
     private static final String KEY_PROXY_HOST = "proxy_host";
     private static final String KEY_PROXY_PORT = "proxy_port";
     private static final String KEY_PROXY_USERNAME = "proxy_username";
@@ -45,13 +49,63 @@ public final class ProxyConfig {
             Collections.newSetFromMap(new WeakHashMap<Object, Boolean>());
 
     private static volatile Context appContext;
-    private static volatile ConfigState state = new ConfigState(false, "", null);
+    private static volatile ConfigState state = new ConfigState(false, "", null, null);
 
     private ProxyConfig() {
     }
 
+    public enum ProxyProtocol {
+        HTTPS("https", 443, Proxy.Type.HTTP, "HTTPS (TLS + CONNECT)"),
+        HTTP("http", 8080, Proxy.Type.HTTP, "HTTP (CONNECT)"),
+        SOCKS5("socks5", 1080, Proxy.Type.SOCKS, "SOCKS5"),
+        SOCKS5H("socks5h", 1080, Proxy.Type.SOCKS, "SOCKS5h (Strict Remote DNS)"),
+        SOCKS4A("socks4a", 1080, Proxy.Type.SOCKS, "SOCKS4a (Remote DNS)"),
+        SOCKS4("socks4", 1080, Proxy.Type.SOCKS, "SOCKS4");
+
+        public final String scheme;
+        public final int defaultPort;
+        public final Proxy.Type javaProxyType;
+        public final String displayName;
+
+        ProxyProtocol(String scheme, int defaultPort, Proxy.Type javaProxyType, String displayName) {
+            this.scheme = scheme;
+            this.defaultPort = defaultPort;
+            this.javaProxyType = javaProxyType;
+            this.displayName = displayName;
+        }
+
+        public boolean isHttpConnect() {
+            return this == HTTPS || this == HTTP;
+        }
+
+        public boolean isSocks() {
+            return this == SOCKS5 || this == SOCKS5H || this == SOCKS4A || this == SOCKS4;
+        }
+
+        public boolean isSocks5() {
+            return this == SOCKS5 || this == SOCKS5H;
+        }
+
+        public boolean isSocks4() {
+            return this == SOCKS4 || this == SOCKS4A;
+        }
+
+        public static ProxyProtocol fromScheme(String scheme) {
+            if (scheme == null) {
+                return null;
+            }
+            String lower = scheme.trim().toLowerCase(Locale.ROOT);
+            for (ProxyProtocol p : values()) {
+                if (p.scheme.equals(lower)) {
+                    return p;
+                }
+            }
+            return null;
+        }
+    }
+
     /**
-     * Patch-time default HTTPS proxy URL. Modified by bytecode if the user configures patch options.
+     * Patch-time default proxy URL. Modified by bytecode if the user configures patch options.
      */
     public static String getDefaultProxyUrl() {
         return "";
@@ -83,20 +137,51 @@ public final class ProxyConfig {
                 ? prefs.getBoolean(KEY_ENABLED, false)
                 : getDefaultEnabled();
         if (prefs.contains(KEY_PROXY_HOST)) {
-            String password = null;
+            ProxyProtocol protocol = ProxyProtocol.fromScheme(
+                    prefs.getString(KEY_PROXY_SCHEME, ProxyProtocol.HTTPS.scheme));
+            if (protocol == null) {
+                protocol = ProxyProtocol.HTTPS;
+            }
+            String savedHost = prefs.getString(KEY_PROXY_HOST, "");
+            int savedPort = prefs.getInt(KEY_PROXY_PORT, protocol.defaultPort);
+            String savedUser = prefs.getString(KEY_PROXY_USERNAME, "");
+            String encrypted = prefs.getString(KEY_PROXY_PASSWORD, null);
+
+            if (savedHost == null || savedHost.trim().isEmpty()) {
+                applyInMemory(false, "", null, false);
+                return;
+            }
+
             try {
-                String encrypted = prefs.getString(KEY_PROXY_PASSWORD, null);
-                password = encrypted == null ? null : decryptPassword(encrypted);
-                String rawUrl = buildHttpsProxyUrl(
-                        prefs.getString(KEY_PROXY_HOST, ""),
-                        String.valueOf(prefs.getInt(KEY_PROXY_PORT, 443)),
-                        prefs.getString(KEY_PROXY_USERNAME, ""),
+                String password = encrypted == null ? null : decryptPassword(encrypted);
+                String rawUrl = buildProxyUrl(
+                        protocol,
+                        savedHost,
+                        String.valueOf(savedPort),
+                        savedUser,
                         password
                 );
-                applyInMemory(enabled, rawUrl, false);
+                applyInMemory(enabled, rawUrl, null, false);
             } catch (Exception e) {
                 Log.e(TAG, "Could not decrypt saved proxy credentials; proxy disabled", e);
-                applyInMemory(false, "", false);
+                // Preserve host/port/username in Settings so the user only needs to re-enter the password.
+                String fallbackUrl = "";
+                try {
+                    fallbackUrl = buildProxyUrl(
+                            protocol,
+                            savedHost,
+                            String.valueOf(savedPort),
+                            savedUser,
+                            ""
+                    );
+                } catch (IllegalArgumentException ignored) {
+                }
+                applyInMemory(
+                        false,
+                        fallbackUrl,
+                        "Saved password could not be decrypted; re-enter password and save.",
+                        false
+                );
             }
             return;
         }
@@ -104,16 +189,16 @@ public final class ProxyConfig {
         String rawUrl = prefs.contains(KEY_PROXY_URL)
                 ? prefs.getString(KEY_PROXY_URL, "")
                 : getDefaultProxyUrl();
-        applyInMemory(enabled, rawUrl, false);
+        applyInMemory(enabled, rawUrl, null, false);
         if (prefs.contains(KEY_PROXY_URL)) {
             try {
                 ParsedProxy legacy = rawUrl == null || rawUrl.isEmpty()
-                        ? null : parseHttpsProxyUrl(rawUrl);
+                        ? null : parseProxyUrl(rawUrl);
                 persistSettings(prefs, enabled, legacy);
             } catch (Exception e) {
                 Log.e(TAG, "Could not secure legacy proxy credentials; disabling saved proxy", e);
                 prefs.edit().remove(KEY_PROXY_URL).putBoolean(KEY_ENABLED, false).commit();
-                applyInMemory(false, "", false);
+                applyInMemory(false, "", null, false);
             }
         }
     }
@@ -122,10 +207,10 @@ public final class ProxyConfig {
         String sanitized = rawUrl == null ? "" : rawUrl.trim();
         ParsedProxy parsed = null;
         if (!sanitized.isEmpty()) {
-            parsed = parseHttpsProxyUrl(sanitized);
+            parsed = parseProxyUrl(sanitized);
             sanitized = parsed.rawUrl;
         } else if (enabled) {
-            throw new IllegalArgumentException("HTTPS proxy URL is required when enabled");
+            throw new IllegalArgumentException("Proxy URL is required when enabled");
         }
 
         Context ctx = appContext;
@@ -138,7 +223,7 @@ public final class ProxyConfig {
             }
         }
 
-        state = new ConfigState(enabled, sanitized, parsed);
+        state = new ConfigState(enabled, sanitized, parsed, null);
 
         evictAllConnectionPools();
     }
@@ -150,12 +235,15 @@ public final class ProxyConfig {
     ) throws GeneralSecurityException, IOException {
         SharedPreferences.Editor editor = prefs.edit()
                 .putBoolean(KEY_ENABLED, enabled)
+                .putString(KEY_PROXY_SCHEME,
+                        parsed == null ? ProxyProtocol.HTTPS.scheme : parsed.protocol.scheme)
                 .putString(KEY_PROXY_HOST, parsed == null ? "" : parsed.host)
-                .putInt(KEY_PROXY_PORT, parsed == null ? 443 : parsed.port)
+                .putInt(KEY_PROXY_PORT,
+                        parsed == null ? ProxyProtocol.HTTPS.defaultPort : parsed.port)
                 .putString(KEY_PROXY_USERNAME,
                         parsed == null || parsed.username == null ? "" : parsed.username)
                 .remove(KEY_PROXY_URL);
-        if (parsed != null && parsed.password != null) {
+        if (parsed != null && parsed.password != null && !parsed.password.isEmpty()) {
             editor.putString(KEY_PROXY_PASSWORD, encryptPassword(parsed.password));
         } else {
             editor.remove(KEY_PROXY_PASSWORD);
@@ -166,8 +254,18 @@ public final class ProxyConfig {
     }
 
     private static String encryptPassword(String password) throws GeneralSecurityException, IOException {
+        try {
+            return encryptWithKey(password, getOrCreateEncryptionKey(false));
+        } catch (GeneralSecurityException firstFailure) {
+            // Self-heal permanently invalidated or corrupted Android Keystore keys on save.
+            Log.w(TAG, "Keystore encryption failed; regenerating key alias and retrying", firstFailure);
+            return encryptWithKey(password, getOrCreateEncryptionKey(true));
+        }
+    }
+
+    private static String encryptWithKey(String password, SecretKey key) throws GeneralSecurityException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateEncryptionKey());
+        cipher.init(Cipher.ENCRYPT_MODE, key);
         byte[] iv = cipher.getIV();
         byte[] ciphertext = cipher.doFinal(password.getBytes(StandardCharsets.UTF_8));
         byte[] combined = new byte[iv.length + ciphertext.length];
@@ -186,15 +284,27 @@ public final class ProxyConfig {
         System.arraycopy(combined, 0, iv, 0, iv.length);
         System.arraycopy(combined, iv.length, ciphertext, 0, ciphertext.length);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateEncryptionKey(), new GCMParameterSpec(128, iv));
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateEncryptionKey(false), new GCMParameterSpec(128, iv));
         return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
     }
 
-    private static SecretKey getOrCreateEncryptionKey() throws GeneralSecurityException, IOException {
+    private static SecretKey getOrCreateEncryptionKey(boolean forceRecreate)
+            throws GeneralSecurityException, IOException {
         KeyStore keyStore = KeyStore.getInstance(KEYSTORE);
         keyStore.load(null);
-        if (keyStore.containsAlias(KEY_ALIAS)) {
-            return (SecretKey) keyStore.getKey(KEY_ALIAS, null);
+        if (!forceRecreate && keyStore.containsAlias(KEY_ALIAS)) {
+            Key existing = keyStore.getKey(KEY_ALIAS, null);
+            if (existing instanceof SecretKey) {
+                return (SecretKey) existing;
+            }
+            // Alias exists but is unusable/null; recreate cleanly.
+            forceRecreate = true;
+        }
+        if (forceRecreate && keyStore.containsAlias(KEY_ALIAS)) {
+            try {
+                keyStore.deleteEntry(KEY_ALIAS);
+            } catch (GeneralSecurityException ignored) {
+            }
         }
         KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
         generator.init(new KeyGenParameterSpec.Builder(
@@ -208,22 +318,27 @@ public final class ProxyConfig {
         return generator.generateKey();
     }
 
-    private static void applyInMemory(boolean enabled, String rawUrl, boolean evictPools) {
+    private static void applyInMemory(
+            boolean enabled,
+            String rawUrl,
+            String notice,
+            boolean evictPools
+    ) {
         String sanitized = rawUrl == null ? "" : rawUrl.trim();
         ParsedProxy parsed = null;
         boolean effectiveEnabled = enabled;
         if (!sanitized.isEmpty()) {
             try {
-                parsed = parseHttpsProxyUrl(sanitized);
+                parsed = parseProxyUrl(sanitized);
             } catch (IllegalArgumentException e) {
-                Log.w(TAG, "Ignoring invalid saved HTTPS proxy URL: " + e.getMessage());
+                Log.w(TAG, "Ignoring invalid saved proxy URL: " + e.getMessage());
                 effectiveEnabled = false;
             }
         } else {
             effectiveEnabled = false;
         }
 
-        state = new ConfigState(effectiveEnabled, sanitized, parsed);
+        state = new ConfigState(effectiveEnabled, sanitized, parsed, notice);
         if (evictPools) {
             evictAllConnectionPools();
         }
@@ -241,6 +356,10 @@ public final class ProxyConfig {
         return state.parsed;
     }
 
+    public static String getStatusNotice() {
+        return state.notice;
+    }
+
     public static ParsedProxy getActiveProxy() {
         ConfigState current = state;
         if (!current.enabled || current.parsed == null) {
@@ -255,7 +374,8 @@ public final class ProxyConfig {
 
     public static ParsedProxy getMatchingActiveProxy(Proxy routeProxy) {
         ParsedProxy active = getActiveProxy();
-        if (active == null || routeProxy == null || routeProxy.type() != Proxy.Type.HTTP) {
+        if (active == null || routeProxy == null
+                || routeProxy.type() != active.protocol.javaProxyType) {
             return null;
         }
         SocketAddress address = routeProxy.address();
@@ -297,11 +417,13 @@ public final class ProxyConfig {
     }
 
     /**
-     * Parses and validates an HTTPS proxy URL: {@code https://[user[:pass]@]host[:port][/]}.
+     * Parses and validates a proxy URL supporting {@code https://}, {@code http://},
+     * {@code socks5://}, {@code socks5h://}, {@code socks4a://}, and {@code socks4://}.
      */
-    public static ParsedProxy parseHttpsProxyUrl(String input) {
+    public static ParsedProxy parseProxyUrl(String input) {
         if (input == null) {
-            throw new IllegalArgumentException("Proxy URL must start with https://");
+            throw new IllegalArgumentException(
+                    "Proxy URL must start with https://, http://, socks5://, socks5h://, socks4a://, or socks4://");
         }
         String trimmed = input.trim();
         if (trimmed.isEmpty()) {
@@ -310,13 +432,15 @@ public final class ProxyConfig {
 
         int schemeSep = trimmed.indexOf("://");
         if (schemeSep <= 0) {
-            throw new IllegalArgumentException("Proxy URL must start with https://");
+            throw new IllegalArgumentException(
+                    "Proxy URL must include a scheme (https://, http://, socks5://, socks5h://, socks4a://, or socks4://)");
         }
         String scheme = trimmed.substring(0, schemeSep).toLowerCase(Locale.ROOT);
-        if (!"https".equals(scheme)) {
+        ProxyProtocol protocol = ProxyProtocol.fromScheme(scheme);
+        if (protocol == null) {
             throw new IllegalArgumentException(
-                    "Only https:// proxies are supported (got " + scheme + "://)"
-            );
+                    "Unsupported proxy scheme '" + scheme
+                            + "://' (use https, http, socks5, socks5h, socks4a, or socks4)");
         }
 
         String rest = trimmed.substring(schemeSep + 3);
@@ -342,7 +466,7 @@ public final class ProxyConfig {
         }
 
         String host;
-        int port = 443;
+        int port = protocol.defaultPort;
         if (hostPort.startsWith("[")) {
             int closeBracket = hostPort.indexOf(']');
             if (closeBracket <= 1) {
@@ -383,29 +507,72 @@ public final class ProxyConfig {
             String rawPass = passSep >= 0 ? userInfo.substring(passSep + 1) : "";
             decodedUser = decodePercentUtf8(rawUser);
             decodedPass = decodePercentUtf8(rawPass);
-            String token = decodedUser + ":" + decodedPass;
-            String encoded = Base64.getEncoder()
-                    .encodeToString(token.getBytes(StandardCharsets.UTF_8));
-            proxyAuthHeader = "Basic " + encoded;
+
+            if (protocol.isSocks5()) {
+                if (decodedUser.getBytes(StandardCharsets.UTF_8).length > 255) {
+                    throw new IllegalArgumentException("SOCKS5 username exceeds 255 bytes");
+                }
+                if (decodedPass.getBytes(StandardCharsets.UTF_8).length > 255) {
+                    throw new IllegalArgumentException("SOCKS5 password exceeds 255 bytes");
+                }
+            } else if (protocol.isSocks4()) {
+                if (!decodedPass.isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "SOCKS4/SOCKS4a does not support passwords; use socks5:// or leave password empty");
+                }
+                if (decodedUser.indexOf('\0') >= 0) {
+                    throw new IllegalArgumentException("SOCKS4 user ID must not contain NUL bytes");
+                }
+                decodedPass = null;
+            } else if (protocol.isHttpConnect()) {
+                String token = decodedUser + ":" + decodedPass;
+                String encoded = Base64.getEncoder()
+                        .encodeToString(token.getBytes(StandardCharsets.UTF_8));
+                proxyAuthHeader = "Basic " + encoded;
+            }
         }
 
         Proxy javaProxy = new Proxy(
-                Proxy.Type.HTTP,
+                protocol.javaProxyType,
                 InetSocketAddress.createUnresolved(host, port)
         );
-        return new ParsedProxy(trimmed, host, port, decodedUser, decodedPass, proxyAuthHeader, javaProxy);
+        return new ParsedProxy(
+                protocol,
+                trimmed,
+                host,
+                port,
+                decodedUser,
+                decodedPass,
+                proxyAuthHeader,
+                javaProxy
+        );
     }
 
     /**
-     * Assembles and validates an {@code https://} proxy URL from separate dialog fields, while
-     * still allowing a full {@code https://...} URL to be pasted into {@code hostOrUrl}.
+     * Backwards-compatible HTTPS-only parser helper.
      */
-    public static String buildHttpsProxyUrl(
+    public static ParsedProxy parseHttpsProxyUrl(String input) {
+        ParsedProxy parsed = parseProxyUrl(input);
+        if (parsed.protocol != ProxyProtocol.HTTPS) {
+            throw new IllegalArgumentException(
+                    "Only https:// proxies are supported here (got " + parsed.protocol.scheme + "://)");
+        }
+        return parsed;
+    }
+
+    /**
+     * Assembles and validates a proxy URL from separate UI fields, while still allowing a full
+     * {@code scheme://...} URL to be pasted into {@code hostOrUrl}.
+     */
+    public static String buildProxyUrl(
+            ProxyProtocol selectedProtocol,
             String hostOrUrl,
             String portInput,
             String username,
             String password
     ) {
+        ProxyProtocol effectiveProtocol =
+                selectedProtocol != null ? selectedProtocol : ProxyProtocol.HTTPS;
         String rawHost = hostOrUrl == null ? "" : hostOrUrl.trim();
         String rawPort = portInput == null ? "" : portInput.trim();
         if (rawHost.isEmpty()) {
@@ -419,7 +586,8 @@ public final class ProxyConfig {
         boolean hasSeparateCreds = !effectiveUser.isEmpty() || !effectivePass.isEmpty();
 
         if (rawHost.contains("://")) {
-            ParsedProxy parsed = parseHttpsProxyUrl(rawHost);
+            ParsedProxy parsed = parseProxyUrl(rawHost);
+            effectiveProtocol = parsed.protocol;
             host = parsed.host;
             port = rawPort.isEmpty() ? parsed.port : parsePort(rawPort);
             if (!hasSeparateCreds) {
@@ -448,7 +616,7 @@ public final class ProxyConfig {
             }
             host = normalizeHost(host);
         } else {
-            ParsedProxy parsed = parseHttpsProxyUrl("https://" + rawHost);
+            ParsedProxy parsed = parseProxyUrl(effectiveProtocol.scheme + "://" + rawHost);
             host = parsed.host;
             port = parsed.port;
             if (!hasSeparateCreds) {
@@ -458,12 +626,32 @@ public final class ProxyConfig {
         }
 
         String hostAuthority = host.indexOf(':') >= 0 ? "[" + host + "]" : host;
-        String authPrefix = (!effectiveUser.isEmpty() || !effectivePass.isEmpty())
-                ? encodePercentUtf8(effectiveUser) + ":" + encodePercentUtf8(effectivePass) + "@"
-                : "";
-        String assembled = "https://" + authPrefix + hostAuthority + ":" + port;
-        parseHttpsProxyUrl(assembled);
+        String authPrefix;
+        if (!effectiveUser.isEmpty() || !effectivePass.isEmpty()) {
+            if (effectiveProtocol.isSocks4() && effectivePass.isEmpty()) {
+                authPrefix = encodePercentUtf8(effectiveUser) + "@";
+            } else {
+                authPrefix = encodePercentUtf8(effectiveUser)
+                        + ":" + encodePercentUtf8(effectivePass) + "@";
+            }
+        } else {
+            authPrefix = "";
+        }
+        String assembled = effectiveProtocol.scheme + "://" + authPrefix + hostAuthority + ":" + port;
+        parseProxyUrl(assembled);
         return assembled;
+    }
+
+    /**
+     * Backwards-compatible HTTPS-default builder helper.
+     */
+    public static String buildHttpsProxyUrl(
+            String hostOrUrl,
+            String portInput,
+            String username,
+            String password
+    ) {
+        return buildProxyUrl(ProxyProtocol.HTTPS, hostOrUrl, portInput, username, password);
     }
 
     private static int findAuthorityEnd(String s) {
@@ -495,7 +683,8 @@ public final class ProxyConfig {
     private static boolean containsInvalidHostChar(String host) {
         for (int i = 0; i < host.length(); i++) {
             char c = host.charAt(i);
-            if (c <= ' ' || c == '\\' || c == '/') {
+            if (c <= ' ' || c == '\\' || c == '/' || c == '@' || c == '?' || c == '#'
+                    || c == '[' || c == ']' || Character.isWhitespace(c)) {
                 return true;
             }
         }
@@ -522,24 +711,26 @@ public final class ProxyConfig {
             return value;
         }
         int len = value.length();
-        byte[] buf = new byte[len];
-        int out = 0;
+        ByteArrayOutputStream out = new ByteArrayOutputStream(len);
         for (int i = 0; i < len; i++) {
             char c = value.charAt(i);
             if (c == '%' && i + 2 < len) {
                 int hi = Character.digit(value.charAt(i + 1), 16);
                 int lo = Character.digit(value.charAt(i + 2), 16);
                 if (hi >= 0 && lo >= 0) {
-                    buf[out++] = (byte) ((hi << 4) | lo);
+                    out.write((hi << 4) | lo);
                     i += 2;
                     continue;
                 }
             }
-            byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
-            System.arraycopy(utf8, 0, buf, out, utf8.length);
-            out += utf8.length;
+            int cp = value.codePointAt(i);
+            byte[] utf8 = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8);
+            out.write(utf8, 0, utf8.length);
+            if (Character.isSupplementaryCodePoint(cp)) {
+                i++;
+            }
         }
-        return new String(buf, 0, out, StandardCharsets.UTF_8);
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
 
     static String encodePercentUtf8(String value) {
@@ -565,6 +756,7 @@ public final class ProxyConfig {
     }
 
     public static final class ParsedProxy {
+        public final ProxyProtocol protocol;
         public final String rawUrl;
         public final String host;
         public final String normalizedHost;
@@ -575,6 +767,7 @@ public final class ProxyConfig {
         public final Proxy javaProxy;
 
         ParsedProxy(
+                ProxyProtocol protocol,
                 String rawUrl,
                 String host,
                 int port,
@@ -583,6 +776,7 @@ public final class ProxyConfig {
                 String proxyAuthHeader,
                 Proxy javaProxy
         ) {
+            this.protocol = protocol;
             this.rawUrl = rawUrl;
             this.host = host;
             this.normalizedHost = normalizeHost(host);
@@ -596,7 +790,7 @@ public final class ProxyConfig {
         public String maskedDescription() {
             String hostPart = host.indexOf(':') >= 0 ? "[" + host + "]" : host;
             String authPart = (username != null && !username.isEmpty()) ? (username + "@") : "";
-            return "https://" + authPart + hostPart + ":" + port;
+            return protocol.scheme + "://" + authPart + hostPart + ":" + port;
         }
     }
 
@@ -604,11 +798,13 @@ public final class ProxyConfig {
         final boolean enabled;
         final String rawUrl;
         final ParsedProxy parsed;
+        final String notice;
 
-        ConfigState(boolean enabled, String rawUrl, ParsedProxy parsed) {
+        ConfigState(boolean enabled, String rawUrl, ParsedProxy parsed, String notice) {
             this.enabled = enabled;
             this.rawUrl = rawUrl;
             this.parsed = parsed;
+            this.notice = notice;
         }
     }
 }

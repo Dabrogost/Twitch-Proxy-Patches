@@ -45,6 +45,10 @@ internal data class OkHttpSymbols(
     val realConnectionConnectSocket: MutableMethod,
     val connectSocketCallIndex: Int,
     val connectSocketRegister: Int,
+    val socksSocketNewIndex: Int,
+    val socksSocketInitIndex: Int,
+    val socksSocketRegister: Int,
+    val socksProxyRegister: Int,
     val realConnectionCreateTunnel: MutableMethod,
     val tunnelBuildRequestCallIndex: Int,
     val tunnelBuilderRegister: Int,
@@ -223,8 +227,8 @@ internal object OkHttpResolver {
         } ?: throw PatchException("Route field not found on $realConnectionType")
 
         val realConnectionConnectSocket = connectSocketMatch.method
-        val (connectSocketCallIndex, connectSocketRegister, rawSocketFieldRef) =
-            inspectConnectSocket(realConnectionConnectSocket, realConnectionType)
+        val connectSocketHook = inspectConnectSocket(realConnectionConnectSocket, realConnectionType)
+        val rawSocketFieldRef = connectSocketHook.rawSocketField
         val realConnectionRawSocketField = realConnectionClass.fields.firstOrNull {
             it.name == rawSocketFieldRef.name && it.type == rawSocketFieldRef.type
         } ?: throw PatchException("Resolved rawSocket field ${rawSocketFieldRef.name} not found on $realConnectionType")
@@ -438,8 +442,12 @@ internal object OkHttpResolver {
             realConnectionType = realConnectionType,
             realConnectionClass = realConnectionClass,
             realConnectionConnectSocket = realConnectionConnectSocket,
-            connectSocketCallIndex = connectSocketCallIndex,
-            connectSocketRegister = connectSocketRegister,
+            connectSocketCallIndex = connectSocketHook.callIndex,
+            connectSocketRegister = connectSocketHook.socketRegister,
+            socksSocketNewIndex = connectSocketHook.socksSocketNewIndex,
+            socksSocketInitIndex = connectSocketHook.socksSocketInitIndex,
+            socksSocketRegister = connectSocketHook.socksSocketRegister,
+            socksProxyRegister = connectSocketHook.socksProxyRegister,
             realConnectionCreateTunnel = realConnectionCreateTunnel,
             tunnelBuildRequestCallIndex = tunnelInfo.buildRequestCallIndex,
             tunnelBuilderRegister = tunnelInfo.builderRegister,
@@ -579,14 +587,46 @@ internal object OkHttpResolver {
         val callIndex: Int,
         val socketRegister: Int,
         val rawSocketField: FieldReference,
+        val socksSocketNewIndex: Int,
+        val socksSocketInitIndex: Int,
+        val socksSocketRegister: Int,
+        val socksProxyRegister: Int,
     )
 
     private fun inspectConnectSocket(method: Method, realConnectionType: String): ConnectSocketHook {
         val insns = method.implementation?.instructions?.toList()
             ?: throw PatchException("No implementation for connectSocket")
         var rawSocketFieldRef: FieldReference? = null
+        var socksSocketNewIndex = -1
+        var socksSocketInitIndex = -1
+        var socksSocketRegister = -1
+        var socksProxyRegister = -1
         for (i in insns.indices) {
             val ins = insns[i]
+            if (ins.opcode == Opcode.NEW_INSTANCE && i + 1 < insns.size && socksSocketNewIndex == -1) {
+                val tRef = (ins as ReferenceInstruction).reference as? TypeReference
+                val next = insns[i + 1]
+                if (tRef?.type == "Ljava/net/Socket;" &&
+                    (next.opcode == Opcode.INVOKE_DIRECT || next.opcode == Opcode.INVOKE_DIRECT_RANGE)
+                ) {
+                    val mRef = (next as ReferenceInstruction).reference as MethodReference
+                    if (mRef.definingClass == "Ljava/net/Socket;" &&
+                        mRef.name == "<init>" &&
+                        mRef.parameterTypes.size == 1 &&
+                        mRef.parameterTypes[0] == "Ljava/net/Proxy;"
+                    ) {
+                        val (sockReg, proxyReg) = when (next) {
+                            is FiveRegisterInstruction -> next.registerC to next.registerD
+                            is RegisterRangeInstruction -> next.startRegister to (next.startRegister + 1)
+                            else -> throw PatchException("Unexpected Socket(Proxy) init instruction: $next")
+                        }
+                        socksSocketNewIndex = i
+                        socksSocketInitIndex = i + 1
+                        socksSocketRegister = sockReg
+                        socksProxyRegister = proxyReg
+                    }
+                }
+            }
             if (ins.opcode == Opcode.IPUT_OBJECT && rawSocketFieldRef == null) {
                 val fRef = (ins as ReferenceInstruction).reference as FieldReference
                 if (fRef.definingClass == realConnectionType && fRef.type == "Ljava/net/Socket;") {
@@ -609,10 +649,19 @@ internal object OkHttpResolver {
                     }
                     val resolvedRef = rawSocketFieldRef
                         ?: throw PatchException("Raw Socket field IPUT not found before connectSocket call")
+                    if (socksSocketNewIndex == -1 || socksSocketInitIndex >= i) {
+                        throw PatchException(
+                            "new Socket(Proxy) site not found before Platform.connectSocket inside $realConnectionType.${method.name}",
+                        )
+                    }
                     return ConnectSocketHook(
                         callIndex = i,
                         socketRegister = sockReg,
                         rawSocketField = resolvedRef,
+                        socksSocketNewIndex = socksSocketNewIndex,
+                        socksSocketInitIndex = socksSocketInitIndex,
+                        socksSocketRegister = socksSocketRegister,
+                        socksProxyRegister = socksProxyRegister,
                     )
                 }
             }

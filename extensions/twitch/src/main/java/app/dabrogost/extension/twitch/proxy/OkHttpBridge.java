@@ -154,18 +154,24 @@ public final class OkHttpBridge {
                 continue;
             }
             try {
-                rawMarkNoNewExchanges(conn);
-                ArrayList<?> calls = rawGetConnectionCalls(conn);
-                if (calls == null || calls.isEmpty()) {
-                    Socket s1 = rawGetConnectionSocket(conn);
-                    Socket s2 = rawGetConnectionRawSocket(conn);
-                    if (s1 != null) {
-                        idleSocketsToClose.add(s1);
+                // Match OkHttp 4.12.0 RealConnectionPool.evictAll() locking protocol:
+                // synchronize on the RealConnection before mutating noNewExchanges, inspecting
+                // active calls, removing it from the pool, and capturing sockets to close.
+                synchronized (conn) {
+                    rawMarkNoNewExchanges(conn);
+                    ArrayList<?> calls = rawGetConnectionCalls(conn);
+                    if (calls == null || calls.isEmpty()) {
+                        if (connections.remove(conn)) {
+                            Socket s1 = rawGetConnectionSocket(conn);
+                            Socket s2 = rawGetConnectionRawSocket(conn);
+                            if (s1 != null) {
+                                idleSocketsToClose.add(s1);
+                            }
+                            if (s2 != null && s2 != s1) {
+                                idleSocketsToClose.add(s2);
+                            }
+                        }
                     }
-                    if (s2 != null && s2 != s1) {
-                        idleSocketsToClose.add(s2);
-                    }
-                    connections.remove(conn);
                 }
             } catch (Throwable t) {
                 Log.w(ProxyConfig.TAG, "Error marking pooled connection for eviction", t);
