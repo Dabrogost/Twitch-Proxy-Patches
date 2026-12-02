@@ -668,19 +668,27 @@ private fun installProxySettingsRow(s: OkHttpSymbols) {
         """.trimIndent(),
     )
 
-    val connectionsRowCallIndex = s.settingsListSectionMethod.instructions.indexOfLast { instruction ->
-        val reference = (instruction as? ReferenceInstruction)?.reference as? MethodReference
-        reference != null &&
-            reference.definingClass == s.settingsListClass.type &&
-            reference.name == s.settingsListRowMethod.name &&
-            reference.parameterTypes.size == s.settingsListRowMethod.parameters.size
-    }
-    if (connectionsRowCallIndex < 0) {
-        throw PatchException("Could not locate the Connections row in the Settings account section")
+    val rowCallIndices = s.settingsListSectionMethod.instructions.withIndex()
+        .filter { (_, instruction) ->
+            val reference = (instruction as? ReferenceInstruction)?.reference as? MethodReference
+            reference != null &&
+                reference.definingClass == s.settingsListClass.type &&
+                reference.name == s.settingsListRowMethod.name &&
+                reference.parameterTypes.size == s.settingsListRowMethod.parameters.size
+        }
+        .map { it.index }
+    if (rowCallIndices.size < 2) {
+        throw PatchException("Could not locate the Settings account section rows")
     }
 
+    // The final row (Connections) is gated by an Eppo flag (Android-Prime-Gaming-Activation)
+    // that defaults to true on first launch and flips false after remote config syncs on
+    // restart. Insert after the preceding unconditional row (Security & Privacy) so Proxy
+    // stays visible across restarts.
+    val insertIndex = rowCallIndices[rowCallIndices.size - 2] + 1
+
     s.settingsListSectionMethod.addInstructions(
-        connectionsRowCallIndex + 1,
+        insertIndex,
         "invoke-static/range {p1 .. p8}, ${s.settingsListClass.type}->morpheAddProxySettingsRow(${helperParams.joinToString("")})V",
     )
 }
