@@ -12,11 +12,20 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Selective ProxySelector routing only Twitch control-plane and HLS manifest hosts through the
- * configured HTTPS proxy while keeping video CDN segments and static/auth traffic direct.
+ * Selective ProxySelector routing only Twitch anonymous playback-token GQL calls and HLS manifest
+ * hosts through the configured proxy while keeping normal authenticated GQL (stream metadata,
+ * chat settings, feeds, leaderboards), video CDN segments, chat WebSockets, and auth traffic
+ * direct.
  */
 public final class SplitTunnelProxySelector extends ProxySelector {
     private static final List<Proxy> NO_PROXY_LIST = Collections.singletonList(Proxy.NO_PROXY);
+
+    /**
+     * Thread-scoped routing flag set by {@link MorpheGqlAppInterceptor} strictly around anonymous
+     * playback-token GQL requests so normal authenticated {@code gql.twitch.tv} traffic stays
+     * direct and never stalls behind a remote proxy tunnel.
+     */
+    private static final ThreadLocal<Boolean> PROXY_GQL_FOR_THREAD = new ThreadLocal<>();
 
     private final ProxySelector delegate;
 
@@ -32,25 +41,43 @@ public final class SplitTunnelProxySelector extends ProxySelector {
     }
 
     /**
-     * Returns true iff {@code host} belongs to Twitch's token-minting or playlist manifest hosts.
+     * Enables or disables proxied routing for {@code gql.twitch.tv} on the current thread and
+     * returns the previous value so callers can restore it cleanly in a {@code finally} block.
      */
-    public static boolean shouldProxyHost(String host) {
+    public static boolean setProxyGqlForCurrentThread(boolean enable) {
+        boolean prev = isProxyGqlForCurrentThread();
+        if (enable) {
+            PROXY_GQL_FOR_THREAD.set(Boolean.TRUE);
+        } else {
+            PROXY_GQL_FOR_THREAD.remove();
+        }
+        return prev;
+    }
+
+    public static boolean isProxyGqlForCurrentThread() {
+        return Boolean.TRUE.equals(PROXY_GQL_FOR_THREAD.get());
+    }
+
+    private static String normalizeHost(String host) {
         if (host == null) {
-            return false;
+            return "";
         }
         String h = host.trim().toLowerCase(Locale.ROOT);
         while (h.endsWith(".")) {
             h = h.substring(0, h.length() - 1);
         }
+        return h;
+    }
+
+    public static boolean isGqlHost(String host) {
+        String h = normalizeHost(host);
+        return "gql.twitch.tv".equals(h) || "gql-1up7d8v0zlno210x.twitch.tv".equals(h);
+    }
+
+    public static boolean isPlaylistHost(String host) {
+        String h = normalizeHost(host);
         if (h.isEmpty()) {
             return false;
-        }
-
-        if ("gql.twitch.tv".equals(h) || "gql-1up7d8v0zlno210x.twitch.tv".equals(h)) {
-            return true;
-        }
-        if ("usher.ttvnw.net".equals(h) || h.endsWith(".usher.ttvnw.net")) {
-            return true;
         }
         if (h.endsWith(".playlist.ttvnw.net")) {
             return true;
@@ -59,17 +86,61 @@ public final class SplitTunnelProxySelector extends ProxySelector {
                 && (h.endsWith(".hls.ttvnw.net") || h.endsWith(".hls.live-video.net"))) {
             return true;
         }
-        if (h.endsWith(".playlist.live-video.net")) {
+        return h.endsWith(".playlist.live-video.net");
+    }
+
+    /**
+     * Returns true iff {@code host} is an HLS manifest/playlist host that must always traverse the
+     * active proxy (usher master playlists and media playlist / video-weaver endpoints).
+     */
+    public static boolean isAlwaysProxiedHost(String host) {
+        String h = normalizeHost(host);
+        if (h.isEmpty()) {
+            return false;
+        }
+        if ("usher.ttvnw.net".equals(h) || h.endsWith(".usher.ttvnw.net")) {
             return true;
         }
-        return false;
+        return isPlaylistHost(h);
+    }
+
+    /**
+     * Returns true iff {@code host} belongs to Twitch's token-minting or playlist manifest hosts.
+     */
+    public static boolean shouldProxyHost(String host) {
+        return isGqlHost(host) || isAlwaysProxiedHost(host);
+    }
+
+    /**
+     * Enforces pool isolation between direct and proxied {@code gql.twitch.tv} connections inside
+     * OkHttp's {@code RealConnection.isEligible(Address, List<Route>)}. Because direct and proxied
+     * calls to {@code gql.twitch.tv} share the same {@code Address}, OkHttp would otherwise reuse
+     * a direct pooled connection for an anonymous playback-token call (or vice versa).
+     */
+    public static boolean isConnectionEligible(Proxy connectionProxy, String host) {
+        if (!isGqlHost(host)) {
+            return true;
+        }
+        if (ProxyConfig.getActiveProxy() == null) {
+            return true;
+        }
+        boolean wantProxy = isProxyGqlForCurrentThread();
+        boolean isActiveProxyConn = ProxyConfig.getMatchingActiveProxy(connectionProxy) != null;
+        return wantProxy == isActiveProxyConn;
+    }
+
+    private static boolean shouldProxyHostNow(String host) {
+        if (isAlwaysProxiedHost(host)) {
+            return true;
+        }
+        return isGqlHost(host) && isProxyGqlForCurrentThread();
     }
 
     @Override
     public List<Proxy> select(URI uri) {
         if (uri != null) {
             ProxyConfig.ParsedProxy active = ProxyConfig.getActiveProxy();
-            if (active != null && shouldProxyHost(uri.getHost())) {
+            if (active != null && shouldProxyHostNow(uri.getHost())) {
                 return Collections.singletonList(active.javaProxy);
             }
         }
@@ -99,7 +170,7 @@ public final class SplitTunnelProxySelector extends ProxySelector {
 
     @Override
     public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
-        if (uri != null && shouldProxyHost(uri.getHost()) && ProxyConfig.isActive()) {
+        if (uri != null && shouldProxyHostNow(uri.getHost()) && ProxyConfig.isActive()) {
             Log.w(
                     ProxyConfig.TAG,
                     "Proxy connection failed for " + uri + " via " + sa,

@@ -5,18 +5,30 @@ import android.util.Log;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.ProtocolException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.CertificateException;
 import java.util.zip.GZIPInputStream;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
 
 /**
- * Application-level OkHttp interceptor that splits/sanitizes Twitch GQL playback-token requests and
- * tags anonymous requests with {@link GqlPlaybackProcessor#MARKER_STRIP_AUTH}.
+ * Application-level OkHttp interceptor that splits/sanitizes Twitch GQL playback-token requests,
+ * routes only anonymous playback-token GQL requests and HLS manifest/playlist hosts through the
+ * active proxy with bounded timeouts and automatic single-shot retry on stalled proxy tunnels, and
+ * keeps all normal authenticated GQL traffic direct.
  *
  * <p>At patch time, this class is mutated to implement Twitch's obfuscated OkHttp {@code Interceptor}
  * interface with an {@code intercept(Chain)} method delegating to {@link #interceptImpl(Object)}.
  */
 public final class MorpheGqlAppInterceptor {
     public static final MorpheGqlAppInterceptor INSTANCE = new MorpheGqlAppInterceptor();
+
+    static final int PROXY_CONNECT_TIMEOUT_MS = 8_000;
+    static final int PROXY_READ_TIMEOUT_MS = 8_000;
+    static final int PROXY_WRITE_TIMEOUT_MS = 8_000;
+    static final int PROXY_PLAYLIST_READ_TIMEOUT_MS = 7_000;
 
     private MorpheGqlAppInterceptor() {
     }
@@ -30,9 +42,11 @@ public final class MorpheGqlAppInterceptor {
         GqlPlaybackProcessor.Plan plan = null;
         Object contentType = null;
         byte[] reqBytes = null;
+        String method = null;
+        String url = null;
         try {
-            String method = OkHttpBridge.getRequestMethod(originalRequest);
-            String url = OkHttpBridge.getRequestUrl(originalRequest);
+            method = OkHttpBridge.getRequestMethod(originalRequest);
+            url = OkHttpBridge.getRequestUrl(originalRequest);
             if (GqlPlaybackProcessor.isTargetGqlRequest(method, url)) {
                 contentType = OkHttpBridge.getRequestBodyContentType(originalRequest);
                 reqBytes = OkHttpBridge.readRequestBodyBytes(originalRequest);
@@ -47,10 +61,15 @@ public final class MorpheGqlAppInterceptor {
         }
 
         if (plan == null) {
-            return OkHttpBridge.chainProceed(
-                    chain,
-                    rebuildFailOpenRequest(originalRequest, reqBytes, contentType)
-            );
+            Object requestToSend = rebuildFailOpenRequest(originalRequest, reqBytes, contentType);
+            String host = extractHost(url);
+            if (SplitTunnelProxySelector.isAlwaysProxiedHost(host)) {
+                boolean isPlaylist = SplitTunnelProxySelector.isPlaylistHost(host);
+                boolean allowRetry = "GET".equalsIgnoreCase(method)
+                        || "HEAD".equalsIgnoreCase(method);
+                return proceedProxied(chain, requestToSend, isPlaylist, false, allowRetry);
+            }
+            return OkHttpBridge.chainProceed(chain, requestToSend);
         }
 
         switch (plan.mode) {
@@ -64,7 +83,7 @@ public final class MorpheGqlAppInterceptor {
                         false,
                         false
                 );
-                return OkHttpBridge.chainProceed(chain, anonReq);
+                return proceedProxied(chain, anonReq, false, true, true);
             }
 
             case REWRITE_AUTH_ONLY: {
@@ -96,6 +115,74 @@ public final class MorpheGqlAppInterceptor {
                         chain,
                         rebuildFailOpenRequest(originalRequest, reqBytes, contentType)
                 );
+        }
+    }
+
+    private static Object proceedProxied(
+            Object chain,
+            Object request,
+            boolean isPlaylistPoll,
+            boolean proxyGql,
+            boolean allowRetry
+    ) throws IOException {
+        int readTimeoutMs = isPlaylistPoll
+                ? PROXY_PLAYLIST_READ_TIMEOUT_MS
+                : PROXY_READ_TIMEOUT_MS;
+        Object effectiveChain = OkHttpBridge.chainWithBoundedTimeouts(
+                chain,
+                PROXY_CONNECT_TIMEOUT_MS,
+                readTimeoutMs,
+                PROXY_WRITE_TIMEOUT_MS
+        );
+        boolean prevProxyGql = SplitTunnelProxySelector.setProxyGqlForCurrentThread(proxyGql);
+        try {
+            try {
+                return OkHttpBridge.chainProceed(effectiveChain, request);
+            } catch (IOException firstError) {
+                if (!allowRetry
+                        || !ProxyConfig.isActive()
+                        || OkHttpBridge.isChainCallCanceled(chain)
+                        || !isRetryableProxyFailure(firstError)) {
+                    throw firstError;
+                }
+                Log.w(
+                        ProxyConfig.TAG,
+                        "Retrying proxied request after " + firstError.getClass().getSimpleName()
+                                + (firstError.getMessage() != null ? ": " + firstError.getMessage() : "")
+                );
+                return OkHttpBridge.chainProceed(effectiveChain, request);
+            }
+        } finally {
+            SplitTunnelProxySelector.setProxyGqlForCurrentThread(prevProxyGql);
+        }
+    }
+
+    static boolean isRetryableProxyFailure(IOException error) {
+        if (error == null) {
+            return false;
+        }
+        String msg = error.getMessage();
+        if (msg != null && "Canceled".equalsIgnoreCase(msg.trim())) {
+            return false;
+        }
+        if (error instanceof ProtocolException || error instanceof SSLPeerUnverifiedException) {
+            return false;
+        }
+        if (error instanceof SSLHandshakeException
+                && error.getCause() instanceof CertificateException) {
+            return false;
+        }
+        return true;
+    }
+
+    static String extractHost(String urlString) {
+        if (urlString == null || urlString.isEmpty()) {
+            return null;
+        }
+        try {
+            return URI.create(urlString).getHost();
+        } catch (IllegalArgumentException ignored) {
+            return null;
         }
     }
 
@@ -180,11 +267,12 @@ public final class MorpheGqlAppInterceptor {
         if (rawAuthBytes == null) {
             return authResp;
         }
+        OkHttpBridge.closeResponse(authResp);
 
         byte[] finalBytes = rawAuthBytes;
         Object anonResp = null;
         try {
-            anonResp = OkHttpBridge.chainProceed(chain, anonReq);
+            anonResp = proceedProxied(chain, anonReq, false, true, true);
             int anonCode = OkHttpBridge.getResponseCode(anonResp);
             if (anonCode >= 200 && anonCode < 300) {
                 byte[] rawAnonBytes = readDecompressedBodyBytes(anonResp);
@@ -244,10 +332,11 @@ public final class MorpheGqlAppInterceptor {
         if (rawAuthBytes == null) {
             return authResp;
         }
+        OkHttpBridge.closeResponse(authResp);
 
         Object anonResp = null;
         try {
-            anonResp = OkHttpBridge.chainProceed(chain, anonReq);
+            anonResp = proceedProxied(chain, anonReq, false, true, true);
             int anonCode = OkHttpBridge.getResponseCode(anonResp);
             if (anonCode >= 200 && anonCode < 300) {
                 byte[] rawAnonBytes = readDecompressedBodyBytes(anonResp);

@@ -26,8 +26,38 @@ public final class HttpsProxyTlsHelper {
     private static final int OUTER_TLS_HANDSHAKE_TIMEOUT_MS = 10_000;
     private static final int SELF_TEST_TIMEOUT_MS = 8_000;
     private static final int MAX_CONNECT_HEADER_LINES = 128;
+    static final int PROXIED_HTTP2_PING_INTERVAL_MS = 15_000;
 
     private HttpsProxyTlsHelper() {
+    }
+
+    /**
+     * Ensures proxied HTTP/2 connections send periodic PING frames so silently dropped or
+     * idle-timed-out remote proxy tunnels are detected and torn down instead of hanging future
+     * streams indefinitely. Direct connections are returned unchanged.
+     */
+    public static int adjustHttp2PingIntervalMs(Proxy routeProxy, int currentPingIntervalMs) {
+        if (ProxyConfig.getMatchingActiveProxy(routeProxy) == null) {
+            return currentPingIntervalMs;
+        }
+        if (currentPingIntervalMs <= 0 || currentPingIntervalMs > PROXIED_HTTP2_PING_INTERVAL_MS) {
+            return PROXIED_HTTP2_PING_INTERVAL_MS;
+        }
+        return currentPingIntervalMs;
+    }
+
+    private static void tuneTunnelTcpSocket(Socket socket) {
+        if (socket == null) {
+            return;
+        }
+        try {
+            socket.setTcpNoDelay(true);
+        } catch (IOException ignored) {
+        }
+        try {
+            socket.setKeepAlive(true);
+        } catch (IOException ignored) {
+        }
     }
 
     /**
@@ -58,10 +88,16 @@ public final class HttpsProxyTlsHelper {
     public static Socket upgradeSocketIfHttpsProxy(Socket rawSocket, Proxy routeProxy)
             throws IOException {
         if (rawSocket instanceof SocksProxySocket) {
-            return ((SocksProxySocket) rawSocket).unwrapConnectedSocket();
+            Socket unwrapped = ((SocksProxySocket) rawSocket).unwrapConnectedSocket();
+            tuneTunnelTcpSocket(unwrapped);
+            return unwrapped;
         }
         ProxyConfig.ParsedProxy cfg = ProxyConfig.getMatchingActiveProxy(routeProxy);
-        if (cfg == null || cfg.protocol != ProxyConfig.ProxyProtocol.HTTPS) {
+        if (cfg == null) {
+            return rawSocket;
+        }
+        tuneTunnelTcpSocket(rawSocket);
+        if (cfg.protocol != ProxyConfig.ProxyProtocol.HTTPS) {
             return rawSocket;
         }
         SSLSocket outerSsl = wrapWithOuterTls(rawSocket, cfg.host, cfg.port);

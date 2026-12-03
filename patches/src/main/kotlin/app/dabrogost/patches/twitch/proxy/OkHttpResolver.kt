@@ -57,14 +57,29 @@ internal data class OkHttpSymbols(
     val realConnectionSocketField: Field,
     val realConnectionCallsField: Field,
     val realConnectionNoNewExchangesMethod: Method,
+    val realConnectionIsEligibleMethod: MutableMethod,
+    val realConnectionStartHttp2Method: MutableMethod,
+    val addressType: String,
+    val addressUrlField: Field,
+    val httpUrlHostField: Field,
     val routeType: String,
     val routeProxyField: Field,
     val interceptorInterfaceType: String,
     val interceptorInterceptMethodName: String,
     val chainInterfaceType: String,
     val chainImplType: String,
+    val chainCtor: Method,
     val chainProceedMethod: Method,
+    val chainCallField: Field,
+    val chainInterceptorsField: Field,
+    val chainIndexField: Field,
+    val chainExchangeField: Field,
     val chainRequestField: Field,
+    val chainConnectTimeoutField: Field,
+    val chainReadTimeoutField: Field,
+    val chainWriteTimeoutField: Field,
+    val realCallType: String,
+    val realCallCanceledField: Field,
     val requestType: String,
     val requestUrlField: Field,
     val requestMethodField: Field,
@@ -251,6 +266,23 @@ internal object OkHttpResolver {
                 setsBooleanFieldTrue(m)
         } ?: throw PatchException("noNewExchanges() method not found on $realConnectionType")
 
+        val realConnectionIsEligibleMethod = realConnectionClass.methods.singleOrNull { m ->
+            !AccessFlags.CONSTRUCTOR.isSet(m.accessFlags) &&
+                !AccessFlags.STATIC.isSet(m.accessFlags) &&
+                m.parameters.size == 2 &&
+                m.parameters[1].type == "Ljava/util/List;" &&
+                m.returnType == "Z"
+        } ?: throw PatchException("isEligible(Address, List)Z method not found on $realConnectionType")
+        val addressType = realConnectionIsEligibleMethod.parameters[0].type
+
+        val realConnectionStartHttp2Method = realConnectionClass.methods.singleOrNull { m ->
+            !AccessFlags.CONSTRUCTOR.isSet(m.accessFlags) &&
+                !AccessFlags.STATIC.isSet(m.accessFlags) &&
+                m.parameters.size == 1 &&
+                m.parameters[0].type == "I" &&
+                m.returnType == "V"
+        } ?: throw PatchException("startHttp2(I)V method not found on $realConnectionType")
+
         // RealInterceptorChain.proceed & Response/Interceptor types
         val chainImplDef = proceedMatch.classDef
         val chainImplType = chainImplDef.type
@@ -260,6 +292,7 @@ internal object OkHttpResolver {
         val responseType = chainProceedMethod.returnType
         val chainRequestField = chainImplDef.fields.singleOrNull { it.type == requestType }
             ?: throw PatchException("Request field not found on $chainImplType")
+        val chainLayout = inspectChainLayout(context, chainImplDef, chainRequestField)
 
         val (interceptorInterfaceType, interceptorMethodName, chainInterfaceType, responseBodyField) =
             inspectChainProceed(chainProceedMethod, responseType)
@@ -296,6 +329,12 @@ internal object OkHttpResolver {
                 fld.type != requestBodyType &&
                 hasUriMethod(context.classDefByOrNull(fld.type))
         } ?: throw PatchException("HttpUrl field not found on $requestType")
+        val (addressUrlField, httpUrlHostField) = resolveAddressHostFields(
+            context,
+            realConnectionIsEligibleMethod,
+            addressType,
+            requestUrlField.type,
+        )
         val requestNewBuilderMethod = requestDef.methods.singleOrNull {
             !AccessFlags.CONSTRUCTOR.isSet(it.accessFlags) &&
                 it.parameters.isEmpty() &&
@@ -456,14 +495,29 @@ internal object OkHttpResolver {
             realConnectionSocketField = realConnectionSocketField,
             realConnectionCallsField = realConnectionCallsField,
             realConnectionNoNewExchangesMethod = realConnectionNoNewExchangesMethod,
+            realConnectionIsEligibleMethod = realConnectionIsEligibleMethod,
+            realConnectionStartHttp2Method = realConnectionStartHttp2Method,
+            addressType = addressType,
+            addressUrlField = addressUrlField,
+            httpUrlHostField = httpUrlHostField,
             routeType = routeType,
             routeProxyField = routeProxyField,
             interceptorInterfaceType = interceptorInterfaceType,
             interceptorInterceptMethodName = interceptorMethodName,
             chainInterfaceType = chainInterfaceType,
             chainImplType = chainImplType,
+            chainCtor = chainLayout.ctor,
             chainProceedMethod = chainProceedMethod,
+            chainCallField = chainLayout.callField,
+            chainInterceptorsField = chainLayout.interceptorsField,
+            chainIndexField = chainLayout.indexField,
+            chainExchangeField = chainLayout.exchangeField,
             chainRequestField = chainRequestField,
+            chainConnectTimeoutField = chainLayout.connectTimeoutField,
+            chainReadTimeoutField = chainLayout.readTimeoutField,
+            chainWriteTimeoutField = chainLayout.writeTimeoutField,
+            realCallType = chainLayout.realCallType,
+            realCallCanceledField = chainLayout.realCallCanceledField,
             requestType = requestType,
             requestUrlField = requestUrlField,
             requestMethodField = requestMethodField,
@@ -948,6 +1002,142 @@ internal object OkHttpResolver {
             }
         }
         return found ?: throw PatchException("okio.Buffer implementation not found for $bufferedSinkType")
+    }
+
+    private data class ChainLayout(
+        val ctor: Method,
+        val callField: Field,
+        val interceptorsField: Field,
+        val indexField: Field,
+        val exchangeField: Field,
+        val connectTimeoutField: Field,
+        val readTimeoutField: Field,
+        val writeTimeoutField: Field,
+        val realCallType: String,
+        val realCallCanceledField: Field,
+    )
+
+    private fun inspectChainLayout(
+        context: BytecodePatchContext,
+        chainImplDef: ClassDef,
+        chainRequestField: Field,
+    ): ChainLayout {
+        val ctor = chainImplDef.methods.singleOrNull { m ->
+            AccessFlags.CONSTRUCTOR.isSet(m.accessFlags) &&
+                m.parameters.size == 8 &&
+                m.parameters[2].type == "I" &&
+                m.parameters[4].type == chainRequestField.type &&
+                m.parameters[5].type == "I" &&
+                m.parameters[6].type == "I" &&
+                m.parameters[7].type == "I"
+        } ?: throw PatchException("RealInterceptorChain 8-arg ctor not found on ${chainImplDef.type}")
+
+        val impl = ctor.implementation
+            ?: throw PatchException("No implementation for RealInterceptorChain ctor on ${chainImplDef.type}")
+        val firstParamReg = impl.registerCount - 9 // p0 (this) + 8 single-slot params
+        val fieldByParamIdx = arrayOfNulls<Field>(8)
+        for (ins in impl.instructions) {
+            if (ins.opcode == Opcode.IPUT_OBJECT || ins.opcode == Opcode.IPUT) {
+                val twoReg = ins as TwoRegisterInstruction
+                val ref = (ins as ReferenceInstruction).reference as FieldReference
+                if (ref.definingClass == chainImplDef.type && twoReg.registerB == firstParamReg) {
+                    val paramIdx = twoReg.registerA - (firstParamReg + 1)
+                    if (paramIdx in 0..7) {
+                        fieldByParamIdx[paramIdx] = chainImplDef.fields.firstOrNull {
+                            it.name == ref.name && it.type == ref.type
+                        }
+                    }
+                }
+            }
+        }
+        val callField = fieldByParamIdx[0]
+            ?: throw PatchException("RealInterceptorChain.call field not resolved on ${chainImplDef.type}")
+        val interceptorsField = fieldByParamIdx[1]
+            ?: throw PatchException("RealInterceptorChain.interceptors field not resolved on ${chainImplDef.type}")
+        val indexField = fieldByParamIdx[2]
+            ?: throw PatchException("RealInterceptorChain.index field not resolved on ${chainImplDef.type}")
+        val exchangeField = fieldByParamIdx[3]
+            ?: throw PatchException("RealInterceptorChain.exchange field not resolved on ${chainImplDef.type}")
+        val connectTimeoutField = fieldByParamIdx[5]
+            ?: throw PatchException("RealInterceptorChain.connectTimeout field not resolved on ${chainImplDef.type}")
+        val readTimeoutField = fieldByParamIdx[6]
+            ?: throw PatchException("RealInterceptorChain.readTimeout field not resolved on ${chainImplDef.type}")
+        val writeTimeoutField = fieldByParamIdx[7]
+            ?: throw PatchException("RealInterceptorChain.writeTimeout field not resolved on ${chainImplDef.type}")
+
+        val realCallType = callField.type
+        val realCallDef = context.classDefBy(realCallType)
+        val cancelMethod = realCallDef.methods.singleOrNull {
+            it.name == "cancel" && it.parameters.isEmpty() && it.returnType == "V"
+        } ?: throw PatchException("RealCall.cancel()V not found on $realCallType")
+        val canceledRef = cancelMethod.implementation?.instructions
+            ?.filter { it.opcode == Opcode.IPUT_BOOLEAN }
+            ?.map { (it as ReferenceInstruction).reference as FieldReference }
+            ?.singleOrNull { it.definingClass == realCallType && it.type == "Z" }
+            ?: throw PatchException("RealCall.canceled boolean field not found in $realCallType->cancel()")
+        val realCallCanceledField = realCallDef.fields.firstOrNull {
+            it.name == canceledRef.name && it.type == canceledRef.type
+        } ?: throw PatchException("Field ${canceledRef.name} not found on $realCallType")
+
+        return ChainLayout(
+            ctor = ctor,
+            callField = callField,
+            interceptorsField = interceptorsField,
+            indexField = indexField,
+            exchangeField = exchangeField,
+            connectTimeoutField = connectTimeoutField,
+            readTimeoutField = readTimeoutField,
+            writeTimeoutField = writeTimeoutField,
+            realCallType = realCallType,
+            realCallCanceledField = realCallCanceledField,
+        )
+    }
+
+    private fun resolveAddressHostFields(
+        context: BytecodePatchContext,
+        isEligibleMethod: Method,
+        addressType: String,
+        httpUrlType: String,
+    ): Pair<Field, Field> {
+        val addressDef = context.classDefBy(addressType)
+        val addressUrlField = addressDef.fields.singleOrNull { it.type == httpUrlType }
+            ?: throw PatchException("Address.url ($httpUrlType) field not found on $addressType")
+
+        val insns = isEligibleMethod.implementation?.instructions?.toList()
+            ?: throw PatchException("No implementation for RealConnection.isEligible")
+        var hostFieldRef: FieldReference? = null
+        for (i in insns.indices) {
+            if (insns[i].opcode == Opcode.IGET_OBJECT) {
+                val ref = (insns[i] as ReferenceInstruction).reference as FieldReference
+                if (ref.definingClass == addressType &&
+                    ref.name == addressUrlField.name &&
+                    ref.type == httpUrlType
+                ) {
+                    val urlReg = (insns[i] as TwoRegisterInstruction).registerA
+                    for (j in i + 1 until minOf(i + 6, insns.size)) {
+                        if (insns[j].opcode == Opcode.IGET_OBJECT) {
+                            val nextTwo = insns[j] as TwoRegisterInstruction
+                            val nextRef = (insns[j] as ReferenceInstruction).reference as FieldReference
+                            if (nextTwo.registerB == urlReg &&
+                                nextRef.definingClass == httpUrlType &&
+                                nextRef.type == "Ljava/lang/String;"
+                            ) {
+                                hostFieldRef = nextRef
+                                break
+                            }
+                        }
+                    }
+                    if (hostFieldRef != null) break
+                }
+            }
+        }
+        val resolvedHostRef = hostFieldRef
+            ?: throw PatchException("HttpUrl.host String field not resolved from RealConnection.isEligible")
+        val httpUrlDef = context.classDefBy(httpUrlType)
+        val httpUrlHostField = httpUrlDef.fields.firstOrNull {
+            it.name == resolvedHostRef.name && it.type == resolvedHostRef.type
+        } ?: throw PatchException("Field ${resolvedHostRef.name} not found on $httpUrlType")
+        return addressUrlField to httpUrlHostField
     }
 
     private fun asMethod(ref: MethodReference): Method = object :

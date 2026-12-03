@@ -2,10 +2,22 @@ package app.dabrogost.extension.twitch.proxy;
 
 import org.junit.Test;
 
+import java.io.EOFException;
+import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.ProtocolException;
 import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.CertificateException;
 import java.util.Base64;
+import java.util.List;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -237,6 +249,108 @@ public class ProxyConfigAndRoutingTest {
         assertFalse(SplitTunnelProxySelector.shouldProxyHost("edge.rufio.hls.live-video.net"));
         assertFalse(SplitTunnelProxySelector.shouldProxyHost(null));
         assertFalse(SplitTunnelProxySelector.shouldProxyHost(""));
+
+        assertTrue(SplitTunnelProxySelector.isGqlHost("gql.twitch.tv"));
+        assertFalse(SplitTunnelProxySelector.isAlwaysProxiedHost("gql.twitch.tv"));
+        assertTrue(SplitTunnelProxySelector.isAlwaysProxiedHost("usher.ttvnw.net"));
+        assertTrue(SplitTunnelProxySelector.isAlwaysProxiedHost("euc13.playlist.ttvnw.net"));
+        assertTrue(SplitTunnelProxySelector.isPlaylistHost("euc13.playlist.ttvnw.net"));
+        assertTrue(SplitTunnelProxySelector.isPlaylistHost("video-weaver.iad05.hls.ttvnw.net"));
+        assertFalse(SplitTunnelProxySelector.isPlaylistHost("usher.ttvnw.net"));
+    }
+
+    @Test
+    public void gqlRoutesDirectUnlessThreadOptedInAndIsolatesConnectionPool() {
+        try {
+            ProxyConfig.saveSettings(true, "https://user:pass@proxy.example.com:89");
+            ProxySelector selector = SplitTunnelProxySelector.wrap(null);
+            Proxy activeProxy = ProxyConfig.getActiveProxy().javaProxy;
+
+            // Default: normal authenticated gql.twitch.tv stays direct; usher & playlist stay proxied.
+            List<Proxy> directGql = selector.select(URI.create("https://gql.twitch.tv/gql"));
+            assertEquals(1, directGql.size());
+            assertEquals(Proxy.NO_PROXY, directGql.get(0));
+
+            List<Proxy> proxiedUsher = selector.select(URI.create("https://usher.ttvnw.net/api/channel/hls/test.m3u8"));
+            assertEquals(1, proxiedUsher.size());
+            assertEquals(activeProxy, proxiedUsher.get(0));
+
+            List<Proxy> proxiedPlaylist = selector.select(URI.create("https://euc13.playlist.ttvnw.net/v1/playlist/abc.m3u8"));
+            assertEquals(1, proxiedPlaylist.size());
+            assertEquals(activeProxy, proxiedPlaylist.get(0));
+
+            // Pool isolation when proxyGql == false: only direct connections are eligible for gql.twitch.tv.
+            assertTrue(SplitTunnelProxySelector.isConnectionEligible(Proxy.NO_PROXY, "gql.twitch.tv"));
+            assertFalse(SplitTunnelProxySelector.isConnectionEligible(activeProxy, "gql.twitch.tv"));
+            assertTrue(SplitTunnelProxySelector.isConnectionEligible(activeProxy, "usher.ttvnw.net"));
+
+            // Opt-in for anonymous playback-token GQL call on this thread.
+            boolean prev = SplitTunnelProxySelector.setProxyGqlForCurrentThread(true);
+            try {
+                assertFalse(prev);
+                List<Proxy> proxiedGql = selector.select(URI.create("https://gql.twitch.tv/gql"));
+                assertEquals(1, proxiedGql.size());
+                assertEquals(activeProxy, proxiedGql.get(0));
+
+                assertFalse(SplitTunnelProxySelector.isConnectionEligible(Proxy.NO_PROXY, "gql.twitch.tv"));
+                assertTrue(SplitTunnelProxySelector.isConnectionEligible(activeProxy, "gql.twitch.tv"));
+            } finally {
+                SplitTunnelProxySelector.setProxyGqlForCurrentThread(prev);
+            }
+
+            // Restored back to direct after finally block.
+            assertFalse(SplitTunnelProxySelector.isProxyGqlForCurrentThread());
+            assertEquals(Proxy.NO_PROXY, selector.select(URI.create("https://gql.twitch.tv/gql")).get(0));
+            assertTrue(SplitTunnelProxySelector.isConnectionEligible(Proxy.NO_PROXY, "gql.twitch.tv"));
+        } finally {
+            SplitTunnelProxySelector.setProxyGqlForCurrentThread(false);
+            ProxyConfig.saveSettings(false, "");
+        }
+    }
+
+    @Test
+    public void adjustsHttp2PingIntervalOnlyForActiveProxy() {
+        try {
+            ProxyConfig.saveSettings(true, "https://proxy.example.com:89");
+            Proxy activeProxy = ProxyConfig.getActiveProxy().javaProxy;
+
+            assertEquals(0, HttpsProxyTlsHelper.adjustHttp2PingIntervalMs(Proxy.NO_PROXY, 0));
+            assertEquals(30_000, HttpsProxyTlsHelper.adjustHttp2PingIntervalMs(Proxy.NO_PROXY, 30_000));
+
+            assertEquals(
+                    HttpsProxyTlsHelper.PROXIED_HTTP2_PING_INTERVAL_MS,
+                    HttpsProxyTlsHelper.adjustHttp2PingIntervalMs(activeProxy, 0)
+            );
+            assertEquals(
+                    HttpsProxyTlsHelper.PROXIED_HTTP2_PING_INTERVAL_MS,
+                    HttpsProxyTlsHelper.adjustHttp2PingIntervalMs(activeProxy, 60_000)
+            );
+            assertEquals(
+                    5_000,
+                    HttpsProxyTlsHelper.adjustHttp2PingIntervalMs(activeProxy, 5_000)
+            );
+        } finally {
+            ProxyConfig.saveSettings(false, "");
+        }
+    }
+
+    @Test
+    public void clampsInfiniteAndOversizedProxyTimeoutsAndClassifiesRetries() {
+        assertEquals(8_000, OkHttpBridge.clampTimeoutMs(0, 8_000));
+        assertEquals(7_000, OkHttpBridge.clampTimeoutMs(10_000, 7_000));
+        assertEquals(3_000, OkHttpBridge.clampTimeoutMs(3_000, 7_000));
+
+        assertTrue(MorpheGqlAppInterceptor.isRetryableProxyFailure(new SocketTimeoutException("Read timed out")));
+        assertTrue(MorpheGqlAppInterceptor.isRetryableProxyFailure(new SocketException("Connection reset")));
+        assertTrue(MorpheGqlAppInterceptor.isRetryableProxyFailure(new EOFException("unexpected end of stream")));
+        assertTrue(MorpheGqlAppInterceptor.isRetryableProxyFailure(new SSLException("Read error")));
+
+        assertFalse(MorpheGqlAppInterceptor.isRetryableProxyFailure(new IOException("Canceled")));
+        assertFalse(MorpheGqlAppInterceptor.isRetryableProxyFailure(new ProtocolException("bad framing")));
+        assertFalse(MorpheGqlAppInterceptor.isRetryableProxyFailure(new SSLPeerUnverifiedException("bad host")));
+        SSLHandshakeException certFail = new SSLHandshakeException("cert");
+        certFail.initCause(new CertificateException("untrusted"));
+        assertFalse(MorpheGqlAppInterceptor.isRetryableProxyFailure(certFail));
     }
 
     private static String repeat(char c, int count) {

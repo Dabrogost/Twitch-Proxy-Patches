@@ -427,6 +427,71 @@ private fun app.morphe.patcher.patch.BytecodePatchContext.patchOkHttpBridge(s: O
 
     replaceMethodBody(
         targetClass = bridge,
+        methodName = "rawIsChainCallCanceled",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.chainImplType}
+            iget-object v0, p0, ${s.chainCallField.ref()}
+            iget-boolean v0, v0, ${s.realCallCanceledField.ref()}
+            return v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetChainConnectTimeout",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.chainImplType}
+            iget v0, p0, ${s.chainConnectTimeoutField.ref()}
+            return v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetChainReadTimeout",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.chainImplType}
+            iget v0, p0, ${s.chainReadTimeoutField.ref()}
+            return v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawGetChainWriteTimeout",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.chainImplType}
+            iget v0, p0, ${s.chainWriteTimeoutField.ref()}
+            return v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawChainWithTimeouts",
+        localsCount = 9,
+        smaliBody = """
+            check-cast p0, ${s.chainImplType}
+            new-instance v0, ${s.chainImplType}
+            iget-object v1, p0, ${s.chainCallField.ref()}
+            iget-object v2, p0, ${s.chainInterceptorsField.ref()}
+            iget v3, p0, ${s.chainIndexField.ref()}
+            iget-object v4, p0, ${s.chainExchangeField.ref()}
+            iget-object v5, p0, ${s.chainRequestField.ref()}
+            move v6, p1
+            move v7, p2
+            move v8, p3
+            invoke-direct/range {v0 .. v8}, ${s.chainCtor.ref()}
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
         methodName = "rawGetResponseCode",
         localsCount = 1,
         smaliBody = """
@@ -776,6 +841,60 @@ private fun app.morphe.patcher.patch.BytecodePatchContext.installTargetHooks(s: 
         s.tunnelBuildRequestCallIndex,
         """
         invoke-static {p0, v${s.tunnelBuilderRegister}}, ${s.realConnectionType}->morpheAddProxyAuth(${s.realConnectionType}Ljava/lang/Object;)V
+        """.trimIndent(),
+    )
+
+    // 4b. Isolate direct vs proxied gql.twitch.tv connections in OkHttp's RealConnectionPool.
+    addHelperMethod(
+        targetClass = s.realConnectionClass,
+        name = "morpheIsProxyEligible",
+        paramTypes = listOf(s.realConnectionType, s.addressType),
+        returnType = "Z",
+        accessFlags = AccessFlags.PRIVATE.value or AccessFlags.STATIC.value,
+        localsCount = 2,
+        smaliBody = """
+            iget-object v0, p0, ${s.realConnectionRouteField.ref()}
+            iget-object v0, v0, ${s.routeProxyField.ref()}
+            iget-object v1, p1, ${s.addressUrlField.ref()}
+            iget-object v1, v1, ${s.httpUrlHostField.ref()}
+            invoke-static {v0, v1}, ${EXTENSION_PKG}SplitTunnelProxySelector;->isConnectionEligible(Ljava/net/Proxy;Ljava/lang/String;)Z
+            move-result v0
+            return v0
+        """.trimIndent(),
+    )
+    s.realConnectionIsEligibleMethod.addInstructions(
+        0,
+        """
+        invoke-static/range {p0 .. p1}, ${s.realConnectionType}->morpheIsProxyEligible(${s.realConnectionType}${s.addressType})Z
+        move-result v0
+        if-nez v0, :morphe_eligible
+        const/4 v0, 0x0
+        return v0
+        :morphe_eligible
+        """.trimIndent(),
+    )
+
+    // 4c. Enable periodic HTTP/2 PING keepalive on proxied connections so dead tunnels tear down promptly.
+    addHelperMethod(
+        targetClass = s.realConnectionClass,
+        name = "morpheAdjustHttp2PingInterval",
+        paramTypes = listOf(s.realConnectionType, "I"),
+        returnType = "I",
+        accessFlags = AccessFlags.PRIVATE.value or AccessFlags.STATIC.value,
+        localsCount = 1,
+        smaliBody = """
+            iget-object v0, p0, ${s.realConnectionRouteField.ref()}
+            iget-object v0, v0, ${s.routeProxyField.ref()}
+            invoke-static {v0, p1}, ${EXTENSION_PKG}HttpsProxyTlsHelper;->adjustHttp2PingIntervalMs(Ljava/net/Proxy;I)I
+            move-result v0
+            return v0
+        """.trimIndent(),
+    )
+    s.realConnectionStartHttp2Method.addInstructions(
+        0,
+        """
+        invoke-static/range {p0 .. p1}, ${s.realConnectionType}->morpheAdjustHttp2PingInterval(${s.realConnectionType}I)I
+        move-result p1
         """.trimIndent(),
     )
 

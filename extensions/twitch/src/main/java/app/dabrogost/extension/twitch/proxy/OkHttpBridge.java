@@ -90,6 +90,52 @@ public final class OkHttpBridge {
         return rawChainProceed(chain, request);
     }
 
+    public static boolean isChainCallCanceled(Object chain) {
+        if (chain == null) {
+            return false;
+        }
+        try {
+            return rawIsChainCallCanceled(chain);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static Object chainWithBoundedTimeouts(
+            Object chain,
+            int maxConnectMs,
+            int maxReadMs,
+            int maxWriteMs
+    ) {
+        if (chain == null) {
+            return null;
+        }
+        try {
+            int curConnect = rawGetChainConnectTimeout(chain);
+            int curRead = rawGetChainReadTimeout(chain);
+            int curWrite = rawGetChainWriteTimeout(chain);
+            int newConnect = clampTimeoutMs(curConnect, maxConnectMs);
+            int newRead = clampTimeoutMs(curRead, maxReadMs);
+            int newWrite = clampTimeoutMs(curWrite, maxWriteMs);
+            if (newConnect == curConnect && newRead == curRead && newWrite == curWrite) {
+                return chain;
+            }
+            return rawChainWithTimeouts(chain, newConnect, newRead, newWrite);
+        } catch (Throwable ignored) {
+            return chain;
+        }
+    }
+
+    static int clampTimeoutMs(int currentMs, int maxMs) {
+        if (maxMs <= 0) {
+            return currentMs;
+        }
+        if (currentMs <= 0 || currentMs > maxMs) {
+            return maxMs;
+        }
+        return currentMs;
+    }
+
     public static int getResponseCode(Object response) {
         return rawGetResponseCode(response);
     }
@@ -262,6 +308,31 @@ public final class OkHttpBridge {
     }
 
     private static Object rawChainProceed(Object chain, Object request) throws IOException {
+        throw new UnsupportedOperationException("Not patched");
+    }
+
+    private static boolean rawIsChainCallCanceled(Object chain) {
+        throw new UnsupportedOperationException("Not patched");
+    }
+
+    private static int rawGetChainConnectTimeout(Object chain) {
+        throw new UnsupportedOperationException("Not patched");
+    }
+
+    private static int rawGetChainReadTimeout(Object chain) {
+        throw new UnsupportedOperationException("Not patched");
+    }
+
+    private static int rawGetChainWriteTimeout(Object chain) {
+        throw new UnsupportedOperationException("Not patched");
+    }
+
+    private static Object rawChainWithTimeouts(
+            Object chain,
+            int connectMs,
+            int readMs,
+            int writeMs
+    ) {
         throw new UnsupportedOperationException("Not patched");
     }
 
