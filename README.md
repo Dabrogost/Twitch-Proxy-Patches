@@ -3,16 +3,18 @@
 A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provides TTV LOL-style split-tunnel proxy routing (HTTPS, HTTP, SOCKS5/SOCKS5h, and SOCKS4/SOCKS4a), an AMOLED black theme, and Home/chat/player cleanup patches.
 
 **Supported package:** `tv.twitch.android.app`  
-**Suggested APK:** Twitch 32.1.0 (`3201006`) — the currently supported target.
+**Suggested APK:** Twitch 32.3.0 (`3203006`) — also compatible with Twitch 32.1.0 (`3201006`).
 
 ## Included patches
 
 ### Proxy & Theme
-- **Twitch Proxy** — Adds **Twitch Settings → Proxy**, routes Twitch playback-token and HLS playlist requests through a user-provided HTTPS, HTTP, SOCKS5/SOCKS5h, or SOCKS4/SOCKS4a proxy while keeping video CDN segments direct, strips OAuth from playback-token requests, and encrypts saved credentials with Android Keystore.
+- **Twitch Proxy** — Adds **Twitch Settings → Proxy**, routes Twitch playback-token, ad-edge/geo decision, and HLS playlist requests through a user-provided HTTPS, HTTP, SOCKS5/SOCKS5h, or SOCKS4/SOCKS4a proxy while keeping normal authenticated GQL, chat WebSockets, and video CDN segments direct, strips OAuth from playback-token requests, and encrypts saved credentials with Android Keystore.
 - **Twitch AMOLED Black** — Replaces Twitch's dark gray base and elevated surfaces (native + React Native) with pure `#000000`.
 
 ### Home & Navigation
-- **Hide Stories** — Hides the Stories/Recaps shelf on Home/Following and disables Stories avatar rings.
+- **Hide banners** — Hides banner and in-feed display ads on Home, Browse, and streams.
+- **Hide Stories** — Hides the Stories shelf on Home/Following and disables Stories avatar rings.
+- **Hide Recaps** — Hides the Recaps section from the Home screen.
 - **Hide Go Ad-Free popup** — Prevents Twitch's Go Ad-Free / Turbo startup upsell dialog from appearing.
 - **Hide Go Ad-Free / Turbo in Following** — Hides the Go Ad-Free / Turbo upsell button from the Following feed.
 - **Hide Continue Watching** — Hides the Continue Watching section from the Following feed.
@@ -22,7 +24,9 @@ A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provide
 - **Hide Subscribe / Gift Sub / Bits controls above chat** — Hides Subscribe, Gift a Sub, Upgrade Sub, and Bits buttons above chat while keeping Follow and Notification controls.
 - **Hide Bits button** — Hides the Bits / Cheer button from portrait and landscape chat input bars.
 - **Hide gift leaderboard** — Hides the Gift Subs and Bits leaderboard above chat.
+- **Hide Hype Train in chat** — Hides Hype Train banners and overlays in chat.
 - **Hide subscription and promotion banners** — Hides subscription, promotional, social gift sub, and post-ad Turbo upsell banners.
+- **Hide Twitch Turbo in Settings** — Hides the Twitch Turbo section from the Settings page.
 - **Disable supported link disclaimer** — Opens external links directly without showing Twitch's external-link disclaimer dialog.
 
 ### Player Controls
@@ -89,8 +93,8 @@ Windows:
 
 ## Limitations
 
-- Only Twitch Android 32.1.0 (`3201006`) is currently supported. A Twitch app update may require new patch compatibility work.
-- Only the listed playback-token and playlist hosts use the proxy. Video CDN segments remain direct.
+- Twitch Android 32.3.0 (`3203006`) and 32.1.0 (`3201006`) are currently supported. A Twitch app update may require new patch compatibility work.
+- Only the listed playback-token, ad-edge/geo decision, and playlist hosts use the proxy. Normal authenticated GQL, chat WebSockets, and video CDN segments remain direct.
 - HTTP/HTTPS proxies must support HTTP `CONNECT` tunneling to Twitch's playback and playlist hosts; SOCKS proxies must support TCP `CONNECT`.
 
 Report issues in [GitHub Issues](https://github.com/Dabrogost/Twitch-Proxy-Patches/issues).

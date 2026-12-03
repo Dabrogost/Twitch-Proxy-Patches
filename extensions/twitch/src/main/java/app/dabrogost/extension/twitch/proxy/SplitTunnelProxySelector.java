@@ -12,10 +12,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Selective ProxySelector routing only Twitch anonymous playback-token GQL calls and HLS manifest
- * hosts through the configured proxy while keeping normal authenticated GQL (stream metadata,
- * chat settings, feeds, leaderboards), video CDN segments, chat WebSockets, and auth traffic
- * direct.
+ * Selective ProxySelector routing only Twitch anonymous playback-token/geo GQL calls, HLS manifest
+ * hosts, and ad-edge decision hosts through the configured proxy while keeping normal authenticated
+ * GQL (stream metadata, chat settings, feeds, leaderboards), video CDN segments, chat WebSockets,
+ * and auth traffic direct.
  */
 public final class SplitTunnelProxySelector extends ProxySelector {
     private static final List<Proxy> NO_PROXY_LIST = Collections.singletonList(Proxy.NO_PROXY);
@@ -90,8 +90,9 @@ public final class SplitTunnelProxySelector extends ProxySelector {
     }
 
     /**
-     * Returns true iff {@code host} is an HLS manifest/playlist host that must always traverse the
-     * active proxy (usher master playlists and media playlist / video-weaver endpoints).
+     * Returns true iff {@code host} is an HLS manifest/playlist host or ad-edge decision host that
+     * must always traverse the active proxy (usher master playlists, media playlist / video-weaver
+     * endpoints, and {@code edge.ads.twitch.tv}).
      */
     public static boolean isAlwaysProxiedHost(String host) {
         String h = normalizeHost(host);
@@ -99,6 +100,9 @@ public final class SplitTunnelProxySelector extends ProxySelector {
             return false;
         }
         if ("usher.ttvnw.net".equals(h) || h.endsWith(".usher.ttvnw.net")) {
+            return true;
+        }
+        if ("edge.ads.twitch.tv".equals(h)) {
             return true;
         }
         return isPlaylistHost(h);

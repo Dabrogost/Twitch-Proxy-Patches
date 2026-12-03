@@ -145,6 +145,36 @@ public final class GqlFeedFilter {
         }
     }
 
+    public static boolean isBannerAdRequest(String urlString) {
+        if (urlString == null || urlString.isEmpty()) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(urlString);
+            String host = uri.getHost();
+            if (host == null) {
+                return false;
+            }
+            String lowerHost = host.trim().toLowerCase(Locale.ROOT);
+            while (lowerHost.endsWith(".")) {
+                lowerHost = lowerHost.substring(0, lowerHost.length() - 1);
+            }
+            if (!"edge.ads.twitch.tv".equals(lowerHost)) {
+                return false;
+            }
+            String path = uri.getPath();
+            if (path == null) {
+                return false;
+            }
+            return "/ads".equals(path)
+                    || path.startsWith("/ads/")
+                    || path.startsWith("/2018-01-01/ads")
+                    || path.startsWith("/2018-01-01/vod-ads");
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     public static boolean isTargetGqlRequest(String method, String urlString) {
         if (!"POST".equalsIgnoreCase(method) || urlString == null) {
             return false;

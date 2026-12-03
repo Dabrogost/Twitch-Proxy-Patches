@@ -44,6 +44,10 @@ public final class GqlFeedFilterConfig {
         return false;
     }
 
+    public static boolean isHideBannersEnabled() {
+        return false;
+    }
+
     public static boolean isHideExtensionIconsEnabled() {
         return false;
     }
@@ -71,6 +75,7 @@ public final class GqlFeedFilterConfig {
                 || isHidePromoBannersEnabled()
                 || isHideGiftLeaderboardEnabled()
                 || isHideHypeTrainEnabled()
+                || isHideBannersEnabled()
                 || isAnyExtensionFilterEnabled();
     }
 }

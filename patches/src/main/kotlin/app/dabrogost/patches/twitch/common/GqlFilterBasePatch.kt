@@ -282,6 +282,29 @@ private fun BytecodePatchContext.patchGqlFilterBridge(s: OkHttpSymbols) {
             return-object v0
         """.trimIndent(),
     )
+
+    replaceMethodBody(
+        targetClass = bridge,
+        methodName = "rawBuildEmpty204Response",
+        localsCount = 2,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            check-cast p1, ${s.responseBodyType}
+            new-instance v0, ${s.responseBuilderType}
+            invoke-direct {v0}, ${s.responseBuilderType}-><init>()V
+            iput-object p0, v0, ${s.responseBuilderRequestField.ref()}
+            sget-object v1, ${s.protocolHttp11Field.ref()}
+            iput-object v1, v0, ${s.responseBuilderProtocolField.ref()}
+            const/16 v1, 0xcc
+            iput v1, v0, ${s.responseBuilderCodeField.ref()}
+            const-string v1, "No Content"
+            iput-object v1, v0, ${s.responseBuilderMessageField.ref()}
+            iput-object p1, v0, ${s.responseBuilderBodyField.ref()}
+            invoke-virtual {v0}, ${s.responseBuilderBuildMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
 }
 
 private fun BytecodePatchContext.patchGqlFilterInterceptor(s: OkHttpSymbols) {

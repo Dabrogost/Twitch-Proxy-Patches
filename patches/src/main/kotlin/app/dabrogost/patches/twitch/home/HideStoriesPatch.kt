@@ -69,25 +69,48 @@ val hideStoriesPatch = bytecodePatch(
             "sget-object p1, $storyStatusEnumType->NONE:$storyStatusEnumType",
         )
 
-        // 4. Native DiscoveryFeed presenter: disable both Compose and legacy Stories shelves (Lw4e;)
-        val discoveryFeedPresenter = mutableClassDefByOrNull("Lw4e;")
-            ?: throw PatchException("Native DiscoveryFeed presenter Lw4e not found")
+        // 4. Native DiscoveryFeed presenter: disable both Compose and legacy Stories shelves
+        // (e.g., Lw4e; on 32.1.0, Le5e; on 32.3.0).
+        val discoveryFeedPresenter = findSingleClass("Native DiscoveryFeed presenter") { cls ->
+            cls.methods.any { m ->
+                m.name == "<init>" &&
+                    m.parameters.size >= 20 &&
+                    m.parameters.any { p -> p.type == "Ltv/twitch/android/models/feed/DiscoveryFeedPage;" } &&
+                    m.implementation?.instructions?.any { ins ->
+                        ins.opcode == Opcode.NEW_INSTANCE &&
+                            ((ins as? com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)
+                                ?.reference as? com.android.tools.smali.dexlib2.iface.reference.TypeReference)
+                                ?.type == "Ltv/twitch/android/core/mvp/presenter/StateMachine;"
+                    } == true
+            }
+        }
         val feedCtor = discoveryFeedPresenter.methods.firstOrNull {
             it.name == "<init>" &&
+                it.parameters.size >= 20 &&
                 it.parameters.any { p -> p.type == "Ltv/twitch/android/models/feed/DiscoveryFeedPage;" }
-        } ?: throw PatchException("DiscoveryFeed presenter <init> not found")
+        } ?: throw PatchException("DiscoveryFeed presenter <init> not found on ${discoveryFeedPresenter.type}")
 
-        val composeShelfPutIdx = feedCtor.indexOfFirstInsn("Lw4e;->M:Z") { ins ->
-            ins.opcode == Opcode.IPUT_BOOLEAN &&
-                ins.fieldRef()?.let { it.definingClass == "Lw4e;" && it.name == "M" && it.type == "Z" } == true
+        val stateMachineNewIdx = feedCtor.indexOfFirstInsn("StateMachine NEW_INSTANCE in DiscoveryFeed presenter") { ins ->
+            ins.opcode == Opcode.NEW_INSTANCE &&
+                ((ins as? com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)
+                    ?.reference as? com.android.tools.smali.dexlib2.iface.reference.TypeReference)
+                    ?.type == "Ltv/twitch/android/core/mvp/presenter/StateMachine;"
         }
-        val composeShelfReg = (feedCtor.instructions[composeShelfPutIdx] as TwoRegisterInstruction).registerA
 
-        val legacyShelfPutIdx = feedCtor.indexOfFirstInsn("Lw4e;->N:Lpfe;") { ins ->
-            ins.opcode == Opcode.IPUT_OBJECT &&
-                ins.fieldRef()?.let { it.definingClass == "Lw4e;" && it.name == "N" && it.type == "Lpfe;" } == true
-        }
-        val legacyShelfReg = (feedCtor.instructions[legacyShelfPutIdx] as TwoRegisterInstruction).registerA
+        val feedInsns = feedCtor.instructions
+        val legacyShelfPutIdx = (stateMachineNewIdx - 1 downTo maxOf(0, stateMachineNewIdx - 8)).firstOrNull { idx ->
+            feedInsns[idx].opcode == Opcode.IPUT_OBJECT &&
+                feedInsns[idx].fieldRef()?.definingClass == discoveryFeedPresenter.type
+        } ?: throw PatchException("Legacy Stories shelf IPUT_OBJECT not found before StateMachine in ${discoveryFeedPresenter.type}.<init>")
+        val legacyShelfReg = (feedInsns[legacyShelfPutIdx] as TwoRegisterInstruction).registerA
+
+        val composeShelfPutIdx = (legacyShelfPutIdx - 1 downTo maxOf(0, legacyShelfPutIdx - 25)).firstOrNull { idx ->
+            feedInsns[idx].opcode == Opcode.IPUT_BOOLEAN &&
+                feedInsns[idx].fieldRef()?.let {
+                    it.definingClass == discoveryFeedPresenter.type && it.type == "Z"
+                } == true
+        } ?: throw PatchException("Compose Stories shelf IPUT_BOOLEAN not found before legacy shelf in ${discoveryFeedPresenter.type}.<init>")
+        val composeShelfReg = (feedInsns[composeShelfPutIdx] as TwoRegisterInstruction).registerA
 
         // Insert from higher index to lower index to keep indices valid.
         val insertPairs = listOf(

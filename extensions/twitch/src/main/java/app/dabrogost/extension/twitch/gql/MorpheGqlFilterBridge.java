@@ -69,6 +69,11 @@ public final class MorpheGqlFilterBridge {
         return rawBuildResponse(builder);
     }
 
+    public static Object buildEmpty204Response(Object request) {
+        Object emptyBody = rawCreateResponseBody(new byte[0], null);
+        return rawBuildEmpty204Response(request, emptyBody);
+    }
+
     // -------------------------------------------------------------------------
     // Patch-time bytecode-replaced primitives
     // -------------------------------------------------------------------------
@@ -150,6 +155,10 @@ public final class MorpheGqlFilterBridge {
     }
 
     private static Object rawBuildResponse(Object responseBuilder) {
+        throw new UnsupportedOperationException("Not patched");
+    }
+
+    private static Object rawBuildEmpty204Response(Object request, Object emptyBody) {
         throw new UnsupportedOperationException("Not patched");
     }
 }

@@ -234,6 +234,8 @@ public class ProxyConfigAndRoutingTest {
         assertTrue(SplitTunnelProxySelector.shouldProxyHost("GQL.TWITCH.TV."));
         assertTrue(SplitTunnelProxySelector.shouldProxyHost("usher.ttvnw.net"));
         assertTrue(SplitTunnelProxySelector.shouldProxyHost("eu.usher.ttvnw.net"));
+        assertTrue(SplitTunnelProxySelector.shouldProxyHost("edge.ads.twitch.tv"));
+        assertTrue(SplitTunnelProxySelector.shouldProxyHost("EDGE.ADS.TWITCH.TV."));
         assertTrue(SplitTunnelProxySelector.shouldProxyHost("euc11.playlist.ttvnw.net"));
         assertTrue(SplitTunnelProxySelector.shouldProxyHost("video-weaver.iad05.hls.ttvnw.net"));
         assertTrue(SplitTunnelProxySelector.shouldProxyHost("video-weaver.fra02.hls.live-video.net"));
@@ -253,10 +255,12 @@ public class ProxyConfigAndRoutingTest {
         assertTrue(SplitTunnelProxySelector.isGqlHost("gql.twitch.tv"));
         assertFalse(SplitTunnelProxySelector.isAlwaysProxiedHost("gql.twitch.tv"));
         assertTrue(SplitTunnelProxySelector.isAlwaysProxiedHost("usher.ttvnw.net"));
+        assertTrue(SplitTunnelProxySelector.isAlwaysProxiedHost("edge.ads.twitch.tv"));
         assertTrue(SplitTunnelProxySelector.isAlwaysProxiedHost("euc13.playlist.ttvnw.net"));
         assertTrue(SplitTunnelProxySelector.isPlaylistHost("euc13.playlist.ttvnw.net"));
         assertTrue(SplitTunnelProxySelector.isPlaylistHost("video-weaver.iad05.hls.ttvnw.net"));
         assertFalse(SplitTunnelProxySelector.isPlaylistHost("usher.ttvnw.net"));
+        assertFalse(SplitTunnelProxySelector.isPlaylistHost("edge.ads.twitch.tv"));
     }
 
     @Test

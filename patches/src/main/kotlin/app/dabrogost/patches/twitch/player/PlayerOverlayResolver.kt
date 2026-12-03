@@ -170,11 +170,11 @@ internal object PlayerOverlayResolver {
     }
 
     fun resolveSeekableOverlay(ctx: BytecodePatchContext): SeekableOverlaySymbols {
-        val viewDelegateClass = ctx.findSingleClass("SeekableOverlayViewDelegate (Lpxt;)") { cls ->
+        val viewDelegateClass = ctx.findSingleClass("SeekableOverlayViewDelegate") { cls ->
             cls.superclass == "Ltv/twitch/android/core/mvp/viewdelegate/BaseViewDelegate;" &&
                 cls.fields.any { it.type == "Landroidx/mediarouter/app/MediaRouteButton;" } &&
                 cls.fields.any { it.type == "Ltv/twitch/android/core/ui/kit/primitives/Button;" } &&
-                cls.fields.count { it.type == "Landroidx/compose/ui/platform/ComposeView;" } == 2
+                cls.fields.count { it.type == "Landroidx/compose/ui/platform/ComposeView;" } >= 2
         }
         val ctor = viewDelegateClass.methods.firstOrNull { it.name == "<init>" }
             ?: throw PatchException("Constructor not found on ${viewDelegateClass.type}")

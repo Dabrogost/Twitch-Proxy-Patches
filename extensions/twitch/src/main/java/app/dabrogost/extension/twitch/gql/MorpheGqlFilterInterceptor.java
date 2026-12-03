@@ -25,6 +25,17 @@ public final class MorpheGqlFilterInterceptor {
             return MorpheGqlFilterBridge.chainProceed(chain, originalRequest);
         }
 
+        if (GqlFeedFilterConfig.isHideBannersEnabled()) {
+            try {
+                String url = MorpheGqlFilterBridge.getRequestUrl(originalRequest);
+                if (GqlFeedFilter.isBannerAdRequest(url)) {
+                    return MorpheGqlFilterBridge.buildEmpty204Response(originalRequest);
+                }
+            } catch (Throwable t) {
+                Log.w(GqlFeedFilterConfig.TAG, "Failed blocking banner ad request; failing open", t);
+            }
+        }
+
         String requestJson = null;
         try {
             String method = MorpheGqlFilterBridge.getRequestMethod(originalRequest);

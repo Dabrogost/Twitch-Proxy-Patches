@@ -148,7 +148,30 @@ public final class GqlPlaybackProcessor {
             return OpKind.PURE_PLAYBACK;
         }
 
+        if (isGeoRequestInfoOp(opName, query)) {
+            return OpKind.PURE_PLAYBACK;
+        }
+
         return OpKind.NORMAL;
+    }
+
+    private static boolean isGeoRequestInfoOp(String opName, String query) {
+        if ("GetViewerGeoCountry".equals(opName)
+                || "IpCountryCodeQuery".equals(opName)
+                || "NetworkIpQuery".equals(opName)
+                || "VaesAdTagRequestInfoQuery".equals(opName)) {
+            return true;
+        }
+        if (query == null || query.isEmpty()) {
+            return false;
+        }
+        return query.contains("requestInfo")
+                && (query.contains("countryCodeAlpha2")
+                        || query.contains("countryCode")
+                        || query.contains("ipAddress"))
+                && !query.contains("currentUser")
+                && !query.contains("viewer")
+                && !query.contains("user(");
     }
 
     public static Plan analyzeRequestBody(String jsonText) {

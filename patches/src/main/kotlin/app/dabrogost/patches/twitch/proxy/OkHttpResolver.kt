@@ -22,9 +22,17 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 
+internal enum class ByteArrayBodyArg {
+    MEDIA_TYPE,
+    BYTES,
+    BYTE_COUNT,
+    ZERO_OFFSET,
+}
+
 internal data class OkHttpSymbols(
     val twitchAppClass: MutableClass,
     val twitchAppOnCreate: MutableMethod,
+    val androidxFragmentType: String,
     val settingsListClass: MutableClass,
     val settingsListSectionMethod: MutableMethod,
     val settingsListRowMethod: Method,
@@ -100,6 +108,7 @@ internal data class OkHttpSymbols(
     val requestBodyWriteToMethod: Method,
     val byteArrayRequestBodyType: String,
     val byteArrayRequestBodyCtor: Method,
+    val byteArrayRequestBodyArgOrder: List<ByteArrayBodyArg>,
     val mediaTypeType: String,
     val bufferedSinkType: String,
     val okioBufferType: String,
@@ -112,9 +121,14 @@ internal data class OkHttpSymbols(
     val responseNewBuilderMethod: Method,
     val responseCloseMethod: Method,
     val responseBuilderType: String,
+    val responseBuilderRequestField: Field,
+    val responseBuilderProtocolField: Field,
+    val responseBuilderCodeField: Field,
+    val responseBuilderMessageField: Field,
     val responseBuilderHeadersField: Field,
     val responseBuilderBodyField: Field,
     val responseBuilderBuildMethod: Method,
+    val protocolHttp11Field: Field,
     val responseBodyType: String,
     val responseBodyBytesMethod: Method,
     val responseBodyContentTypeMethod: Method,
@@ -130,45 +144,12 @@ internal object OkHttpResolver {
             it.name == "onCreate" && it.parameters.isEmpty() && it.returnType == "V"
         } ?: throw PatchException("TwitchApplication.onCreate()V not found")
 
-        // Twitch 32.1.0 builds the Settings list with Compose. This is the shared row
-        // renderer and the final account/settings section shown in the supplied APK.
-        // JADX presents these obfuscated default-package classes under the synthetic
-        // `defpackage` namespace. Their actual DEX descriptors have no package prefix.
-        val settingsListClass = context.mutableClassDefByOrNull("Lc4f;")
-            ?: throw PatchException("Twitch Settings Compose row class not found")
-        val settingsListRowMethod = settingsListClass.methods.firstOrNull {
-            it.name == "F" &&
-                AccessFlags.STATIC.isSet(it.accessFlags) &&
-                it.parameters.size == 8 &&
-                it.parameters[0].type == "Ljava/lang/String;" &&
-                it.parameters[1].type == "Ljava/lang/String;" &&
-                it.parameters[3].type == "I" &&
-                it.parameters[5].type.startsWith("L") &&
-                it.parameters[6].type == "I" &&
-                it.parameters[7].type == "I" &&
-                it.returnType == "V"
-        } ?: throw PatchException("Twitch Settings Compose row renderer not found")
-        val settingsListSectionMethod = settingsListClass.methods.firstOrNull {
-            it.name == "K" &&
-                AccessFlags.STATIC.isSet(it.accessFlags) &&
-                it.parameters.size == 10 &&
-                it.parameters[0].type == "Z" &&
-                (1..7).all { index -> it.parameters[index].type == settingsListRowMethod.parameters[2].type } &&
-                it.parameters[8].type == settingsListRowMethod.parameters[5].type &&
-                it.parameters[9].type == "I" &&
-                it.returnType == "V"
-        } ?: throw PatchException("Twitch Settings Compose account section not found")
-        val settingsSectionRowCalls = settingsListSectionMethod.instructions.count { instruction ->
-            (instruction as? ReferenceInstruction)?.reference.let { reference ->
-                reference is MethodReference &&
-                    reference.definingClass == settingsListClass.type &&
-                    reference.name == settingsListRowMethod.name &&
-                    reference.parameterTypes.size == settingsListRowMethod.parameters.size
-            }
-        }
-        if (settingsSectionRowCalls < 7) {
-            throw PatchException("Settings Compose account section did not match expected row layout")
-        }
+        val androidxFragmentType = resolveAndroidxFragmentType(context)
+
+        // Dynamically locate Twitch's Compose Settings row renderer and account section
+        // (e.g., Lc4f;->F/K on 32.1.0, Lljd;->r/t on 32.3.0).
+        val (settingsListClass, settingsListRowMethod, settingsListSectionMethod) =
+            resolveSettingsCompose(context)
 
         val okHttpCtorMatch: Match
         val createTunnelMatch: Match
@@ -376,14 +357,15 @@ internal object OkHttpResolver {
         } ?: throw PatchException("RequestBody.contentType() not found on $requestBodyType")
         val mediaTypeType = requestBodyContentTypeMethod.returnType
 
-        val byteArrayBodyTuple = findByteArrayRequestBody(
+        val byteArrayBodyInfo = findByteArrayRequestBody(
             context,
             requestBodyDef,
             requestBodyType,
             mediaTypeType,
         )
-        val byteArrayRequestBodyType = byteArrayBodyTuple.first
-        val byteArrayRequestBodyCtor = byteArrayBodyTuple.second
+        val byteArrayRequestBodyType = byteArrayBodyInfo.first
+        val byteArrayRequestBodyCtor = byteArrayBodyInfo.second
+        val byteArrayRequestBodyArgOrder = byteArrayBodyInfo.third
 
         val okioBufferDef = findOkioBufferClass(context, bufferedSinkType)
         val okioBufferType = okioBufferDef.type
@@ -422,6 +404,55 @@ internal object OkHttpResolver {
         } ?: throw PatchException("Response.newBuilder() not found on $responseType")
         val responseBuilderType = responseNewBuilderMethod.returnType
         val responseBuilderDef = context.classDefBy(responseBuilderType)
+        val responseBuilderRequestField = responseBuilderDef.fields.singleOrNull {
+            !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == requestType
+        } ?: throw PatchException("Response.Builder.request field not found on $responseBuilderType")
+        val responseBuilderCodeField = responseBuilderDef.fields.singleOrNull {
+            !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == "I"
+        } ?: throw PatchException("Response.Builder.code field not found on $responseBuilderType")
+        val responseBuilderMessageField = responseBuilderDef.fields.singleOrNull {
+            !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == "Ljava/lang/String;"
+        } ?: throw PatchException("Response.Builder.message field not found on $responseBuilderType")
+        val (responseBuilderProtocolField, protocolHttp11Field) = responseBuilderDef.fields
+            .asSequence()
+            .filter { !AccessFlags.STATIC.isSet(it.accessFlags) && it.type.startsWith("L") }
+            .mapNotNull { fld ->
+                val enumDef = context.classDefByOrNull(fld.type) ?: return@mapNotNull null
+                if (!AccessFlags.ENUM.isSet(enumDef.accessFlags)) return@mapNotNull null
+                val http11ByName = enumDef.fields.firstOrNull {
+                    AccessFlags.STATIC.isSet(it.accessFlags) &&
+                        it.type == enumDef.type &&
+                        it.name == "HTTP_1_1"
+                }
+                val http11 = http11ByName ?: run {
+                    val clinit = enumDef.methods.firstOrNull { it.name == "<clinit>" }
+                        ?: return@mapNotNull null
+                    val insns = clinit.implementation?.instructions?.toList() ?: return@mapNotNull null
+                    var sawHttp11 = false
+                    var foundFieldName: String? = null
+                    for (ins in insns) {
+                        if (ins.opcode == Opcode.CONST_STRING &&
+                            ((ins as ReferenceInstruction).reference as? StringReference)?.string == "http/1.1"
+                        ) {
+                            sawHttp11 = true
+                        } else if (sawHttp11 && ins.opcode == Opcode.SPUT_OBJECT) {
+                            val fRef = (ins as ReferenceInstruction).reference as? FieldReference
+                            if (fRef != null && fRef.definingClass == enumDef.type && fRef.type == enumDef.type) {
+                                foundFieldName = fRef.name
+                                break
+                            }
+                        }
+                    }
+                    enumDef.fields.firstOrNull {
+                        AccessFlags.STATIC.isSet(it.accessFlags) &&
+                            it.type == enumDef.type &&
+                            it.name == foundFieldName
+                    }
+                } ?: return@mapNotNull null
+                fld to http11
+            }
+            .singleOrNull()
+            ?: throw PatchException("Response.Builder.protocol / Protocol.HTTP_1_1 not found on $responseBuilderType")
         val responseBuilderHeadersField = responseBuilderDef.fields.singleOrNull {
             it.type == headersBuilderType
         } ?: throw PatchException("Response.Builder.headers field not found on $responseBuilderType")
@@ -463,6 +494,7 @@ internal object OkHttpResolver {
         return OkHttpSymbols(
             twitchAppClass = twitchAppClass,
             twitchAppOnCreate = twitchAppOnCreate,
+            androidxFragmentType = androidxFragmentType,
             settingsListClass = settingsListClass,
             settingsListSectionMethod = settingsListSectionMethod,
             settingsListRowMethod = settingsListRowMethod,
@@ -538,6 +570,7 @@ internal object OkHttpResolver {
             requestBodyWriteToMethod = requestBodyWriteToMethod,
             byteArrayRequestBodyType = byteArrayRequestBodyType,
             byteArrayRequestBodyCtor = byteArrayRequestBodyCtor,
+            byteArrayRequestBodyArgOrder = byteArrayRequestBodyArgOrder,
             mediaTypeType = mediaTypeType,
             bufferedSinkType = bufferedSinkType,
             okioBufferType = okioBufferType,
@@ -550,9 +583,14 @@ internal object OkHttpResolver {
             responseNewBuilderMethod = responseNewBuilderMethod,
             responseCloseMethod = responseCloseMethod,
             responseBuilderType = responseBuilderType,
+            responseBuilderRequestField = responseBuilderRequestField,
+            responseBuilderProtocolField = responseBuilderProtocolField,
+            responseBuilderCodeField = responseBuilderCodeField,
+            responseBuilderMessageField = responseBuilderMessageField,
             responseBuilderHeadersField = responseBuilderHeadersField,
             responseBuilderBodyField = responseBuilderBodyField,
             responseBuilderBuildMethod = responseBuilderBuildMethod,
+            protocolHttp11Field = protocolHttp11Field,
             responseBodyType = responseBodyType,
             responseBodyBytesMethod = responseBodyBytesMethod,
             responseBodyContentTypeMethod = responseBodyContentTypeMethod,
@@ -774,10 +812,11 @@ internal object OkHttpResolver {
             if (ins.opcode == Opcode.CONST_STRING && lastBodyFieldRef != null) {
                 val str = ((ins as ReferenceInstruction).reference as StringReference).string
                 if (str == " returned a response with no body") {
+                    val capturedBodyFieldRef = lastBodyFieldRef
                     val bodyFld = object : com.android.tools.smali.dexlib2.base.reference.BaseFieldReference(), Field {
-                        override fun getDefiningClass() = lastBodyFieldRef!!.definingClass
-                        override fun getName() = lastBodyFieldRef!!.name
-                        override fun getType() = lastBodyFieldRef!!.type
+                        override fun getDefiningClass() = capturedBodyFieldRef.definingClass
+                        override fun getName() = capturedBodyFieldRef.name
+                        override fun getType() = capturedBodyFieldRef.type
                         override fun getAccessFlags() = 0
                         override fun getInitialValue() = null
                         override fun getAnnotations() = emptySet<com.android.tools.smali.dexlib2.iface.Annotation>()
@@ -951,7 +990,62 @@ internal object OkHttpResolver {
         requestBodyDef: ClassDef,
         requestBodyType: String,
         mediaTypeType: String,
-    ): Pair<String, Method> {
+    ): Triple<String, Method, List<ByteArrayBodyArg>> {
+        fun matchSubclass(subDef: ClassDef): Triple<String, Method, List<ByteArrayBodyArg>>? {
+            if (subDef.superclass != requestBodyType) return null
+            val contentLengthMethod = subDef.methods.firstOrNull {
+                !AccessFlags.STATIC.isSet(it.accessFlags) &&
+                    !AccessFlags.CONSTRUCTOR.isSet(it.accessFlags) &&
+                    it.parameters.isEmpty() &&
+                    it.returnType == "J"
+            }
+            val contentLengthFieldName = contentLengthMethod?.implementation?.instructions
+                ?.firstOrNull { it.opcode == Opcode.IGET }
+                ?.let { ((it as ReferenceInstruction).reference as? FieldReference) }
+                ?.takeIf { it.definingClass == subDef.type && it.type == "I" }
+                ?.name
+
+            for (ctor in subDef.methods) {
+                if (!AccessFlags.CONSTRUCTOR.isSet(ctor.accessFlags)) continue
+                val paramTypes = ctor.parameters.map { it.type }
+                if (paramTypes.size !in 3..4) continue
+                if (paramTypes.count { it == mediaTypeType } != 1) continue
+                if (paramTypes.count { it == "[B" } != 1) continue
+                val intIndices = paramTypes.indices.filter { paramTypes[it] == "I" }
+                if (intIndices.size != paramTypes.size - 2) continue
+
+                val byteCountIdx = if (intIndices.size == 1) {
+                    intIndices.single()
+                } else {
+                    val impl = ctor.implementation ?: continue
+                    val firstParamReg = impl.registerCount - paramTypes.size
+                    val matched = impl.instructions.firstOrNull { ins ->
+                        ins.opcode == Opcode.IPUT &&
+                            ((ins as ReferenceInstruction).reference as? FieldReference)?.let { fRef ->
+                                fRef.definingClass == subDef.type &&
+                                    fRef.name == contentLengthFieldName &&
+                                    fRef.type == "I"
+                            } == true
+                    }?.let { ins ->
+                        (ins as TwoRegisterInstruction).registerA - firstParamReg
+                    }
+                    if (matched == null || matched !in intIndices) continue
+                    matched
+                }
+
+                val argOrder = paramTypes.mapIndexed { idx, type ->
+                    when (type) {
+                        mediaTypeType -> ByteArrayBodyArg.MEDIA_TYPE
+                        "[B" -> ByteArrayBodyArg.BYTES
+                        "I" -> if (idx == byteCountIdx) ByteArrayBodyArg.BYTE_COUNT else ByteArrayBodyArg.ZERO_OFFSET
+                        else -> error("Unexpected parameter type $type")
+                    }
+                }
+                return Triple(subDef.type, ctor, argOrder)
+            }
+            return null
+        }
+
         val factory = requestBodyDef.methods.firstOrNull {
             it.parameters.size == 1 &&
                 it.parameters[0].type == "[B" &&
@@ -959,32 +1053,13 @@ internal object OkHttpResolver {
                 it.returnType.startsWith("L")
         }
         if (factory != null) {
-            val subDef = context.classDefBy(factory.returnType)
-            val ctor = subDef.methods.firstOrNull {
-                AccessFlags.CONSTRUCTOR.isSet(it.accessFlags) &&
-                    it.parameters.size == 3 &&
-                    it.parameters[0].type == mediaTypeType &&
-                    it.parameters[1].type == "I" &&
-                    it.parameters[2].type == "[B"
-            }
-            if (ctor != null) {
-                return subDef.type to ctor
-            }
+            matchSubclass(context.classDefBy(factory.returnType))?.let { return it }
         }
 
-        var fallback: Pair<String, Method>? = null
+        var fallback: Triple<String, Method, List<ByteArrayBodyArg>>? = null
         context.classDefForEach { cd ->
             if (fallback == null && cd.superclass == requestBodyType) {
-                val ctor = cd.methods.firstOrNull {
-                    AccessFlags.CONSTRUCTOR.isSet(it.accessFlags) &&
-                        it.parameters.size == 3 &&
-                        it.parameters[0].type == mediaTypeType &&
-                        it.parameters[1].type == "I" &&
-                        it.parameters[2].type == "[B"
-                }
-                if (ctor != null) {
-                    fallback = cd.type to ctor
-                }
+                fallback = matchSubclass(cd)
             }
         }
         return fallback ?: throw PatchException("ByteArray RequestBody subclass not found for $requestBodyType")
@@ -1138,6 +1213,83 @@ internal object OkHttpResolver {
             it.name == resolvedHostRef.name && it.type == resolvedHostRef.type
         } ?: throw PatchException("Field ${resolvedHostRef.name} not found on $httpUrlType")
         return addressUrlField to httpUrlHostField
+    }
+
+    private fun resolveAndroidxFragmentType(context: BytecodePatchContext): String {
+        var current: ClassDef? = context.classDefByOrNull(
+            "Ltv/twitch/android/feature/discovery/feed/rn/theatre/TwitchRNTheatreFragment;",
+        )
+        var hops = 0
+        while (current != null && hops < 8) {
+            val sup = current.superclass ?: break
+            if (sup.startsWith("Landroidx/fragment/app/")) {
+                return sup
+            }
+            current = context.classDefByOrNull(sup)
+            hops++
+        }
+        throw PatchException("Could not resolve obfuscated androidx.fragment.app.Fragment base class")
+    }
+
+    private fun resolveSettingsCompose(
+        context: BytecodePatchContext,
+    ): Triple<MutableClass, Method, MutableMethod> {
+        val candidates = mutableListOf<Triple<ClassDef, Method, Method>>()
+        context.classDefForEach { cls ->
+            val rowRenderers = cls.methods.filter { m ->
+                AccessFlags.STATIC.isSet(m.accessFlags) &&
+                    m.returnType == "V" &&
+                    m.parameters.size == 8 &&
+                    m.parameters[0].type == "Ljava/lang/String;" &&
+                    m.parameters[1].type == "Ljava/lang/String;" &&
+                    m.parameters[2].type.startsWith("L") &&
+                    m.parameters[3].type == "I" &&
+                    m.parameters[4].type.startsWith("L") &&
+                    m.parameters[5].type.startsWith("L") &&
+                    m.parameters[6].type == "I" &&
+                    m.parameters[7].type == "I"
+            }
+            if (rowRenderers.isEmpty()) return@classDefForEach
+
+            for (rowMethod in rowRenderers) {
+                val actionType = rowMethod.parameters[2].type
+                val composerType = rowMethod.parameters[5].type
+                for (sectionMethod in cls.methods) {
+                    if (!AccessFlags.STATIC.isSet(sectionMethod.accessFlags)) continue
+                    if (sectionMethod.returnType != "V") continue
+                    if (sectionMethod.parameters.size != 10) continue
+                    if (sectionMethod.parameters[0].type != "Z") continue
+                    if (!(1..7).all { idx -> sectionMethod.parameters[idx].type == actionType }) continue
+                    if (sectionMethod.parameters[8].type != composerType) continue
+                    if (sectionMethod.parameters[9].type != "I") continue
+
+                    val rowCalls = sectionMethod.implementation?.instructions?.count { instruction ->
+                        val ref = (instruction as? ReferenceInstruction)?.reference as? MethodReference
+                        ref != null &&
+                            ref.definingClass == cls.type &&
+                            ref.name == rowMethod.name &&
+                            ref.parameterTypes.size == rowMethod.parameters.size
+                    } ?: 0
+                    if (rowCalls >= 7) {
+                        candidates += Triple(cls, rowMethod, sectionMethod)
+                    }
+                }
+            }
+        }
+        if (candidates.size != 1) {
+            throw PatchException(
+                "Expected 1 Twitch Settings Compose account section, found ${candidates.size}: " +
+                    candidates.map { "${it.first.type}->${it.third.name}" },
+            )
+        }
+        val (clsDef, rowMethodDef, sectionMethodDef) = candidates.single()
+        val mutableCls = context.mutableClassDefBy(clsDef)
+        val mutableSection = mutableCls.methods.first {
+            it.name == sectionMethodDef.name &&
+                it.parameterTypes == sectionMethodDef.parameterTypes &&
+                it.returnType == sectionMethodDef.returnType
+        }
+        return Triple(mutableCls, rowMethodDef, mutableSection)
     }
 
     private fun asMethod(ref: MethodReference): Method = object :

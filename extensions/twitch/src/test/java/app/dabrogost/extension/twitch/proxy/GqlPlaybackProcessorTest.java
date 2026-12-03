@@ -231,4 +231,33 @@ public class GqlPlaybackProcessorTest {
 
         assertNull(GqlPlaybackProcessor.mergeBatchResponses("[{}]", anonResp, plan));
     }
+
+    @Test
+    public void routesGeoRequestInfoQueriesAnonymouslyAndSplitsOutOfBatches() throws Exception {
+        String[] geoOps = {
+                "{\"operationName\":\"GetViewerGeoCountry\",\"query\":\"query GetViewerGeoCountry { requestInfo { countryCodeAlpha2 } }\"}",
+                "{\"operationName\":\"IpCountryCodeQuery\",\"query\":\"query IpCountryCodeQuery { requestInfo { countryCodeAlpha2 } }\"}",
+                "{\"operationName\":\"NetworkIpQuery\",\"query\":\"query NetworkIpQuery { requestInfo { ipAddress } }\"}",
+                "{\"operationName\":\"VaesAdTagRequestInfoQuery\",\"query\":\"query VaesAdTagRequestInfoQuery { requestInfo { countryCode ipAddress } }\"}"
+        };
+        for (String body : geoOps) {
+            GqlPlaybackProcessor.Plan plan = GqlPlaybackProcessor.analyzeRequestBody(body);
+            assertEquals(GqlPlaybackProcessor.PlanMode.STRIP_AUTH_ONLY, plan.mode);
+        }
+
+        // Batched with an authenticated home query: geo query splits into anon proxied batch while
+        // the authenticated query stays direct.
+        String batch = "["
+                + "{\"operationName\":\"HomeShelvesQuery\",\"variables\":{}},"
+                + "{\"operationName\":\"GetViewerGeoCountry\",\"query\":\"query GetViewerGeoCountry { requestInfo { countryCodeAlpha2 } }\"}"
+                + "]";
+        GqlPlaybackProcessor.Plan split = GqlPlaybackProcessor.analyzeRequestBody(batch);
+        assertEquals(GqlPlaybackProcessor.PlanMode.SPLIT_BATCH, split.mode);
+        JSONArray authBatch = new JSONArray(new String(split.rewrittenAuthBody, StandardCharsets.UTF_8));
+        JSONArray anonBatch = new JSONArray(new String(split.anonBatchBody, StandardCharsets.UTF_8));
+        assertEquals(1, authBatch.length());
+        assertEquals("HomeShelvesQuery", authBatch.getJSONObject(0).getString("operationName"));
+        assertEquals(1, anonBatch.length());
+        assertEquals("GetViewerGeoCountry", anonBatch.getJSONObject(0).getString("operationName"));
+    }
 }

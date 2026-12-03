@@ -282,4 +282,19 @@ public class GqlFeedFilterTest {
         assertFalse(GqlFeedFilter.shouldDropWebSocketMessage(wsChatIrc, true));
         assertFalse(GqlFeedFilter.shouldDropWebSocketMessage(wsSubscribeAck, true));
     }
+
+    @Test
+    public void matchesBannerDisplayAdEdgeUrlsOnly() {
+        assertTrue(GqlFeedFilter.isBannerAdRequest("https://edge.ads.twitch.tv/ads/feeds?pid=1&afmt=FIRST_FEED_DISPLAY"));
+        assertTrue(GqlFeedFilter.isBannerAdRequest("https://edge.ads.twitch.tv/ads/format?afmt=BDA&geoc=US"));
+        assertTrue(GqlFeedFilter.isBannerAdRequest("https://edge.ads.twitch.tv/ads?chan=foo&mafs=1"));
+        assertTrue(GqlFeedFilter.isBannerAdRequest("https://EDGE.ADS.TWITCH.TV./2018-01-01/ads?x=1"));
+        assertTrue(GqlFeedFilter.isBannerAdRequest("https://edge.ads.twitch.tv/2018-01-01/vod-ads?x=1"));
+
+        assertFalse(GqlFeedFilter.isBannerAdRequest("https://gql.twitch.tv/gql"));
+        assertFalse(GqlFeedFilter.isBannerAdRequest("https://usher.ttvnw.net/api/channel/hls/foo.m3u8"));
+        assertFalse(GqlFeedFilter.isBannerAdRequest("https://edge.ads.twitch.tv/health"));
+        assertFalse(GqlFeedFilter.isBannerAdRequest(null));
+        assertFalse(GqlFeedFilter.isBannerAdRequest(""));
+    }
 }
