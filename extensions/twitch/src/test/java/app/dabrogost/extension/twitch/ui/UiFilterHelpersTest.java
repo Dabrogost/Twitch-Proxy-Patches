@@ -30,5 +30,18 @@ public class UiFilterHelpersTest {
         assertFalse(UiFilterHelpers.shouldHideRnTestId("player-controls-rotate", true, true, true));
         assertFalse(UiFilterHelpers.shouldHideRnTestId("", true, true, true));
         assertFalse(UiFilterHelpers.shouldHideRnTestId(null, true, true, true));
+
+        // Home Recaps shelf testIDs
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("feed-recaps-shelf-absorb", false, false, false, true));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("feed-recaps-shelf", false, false, false, true));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("feed-recaps-shelf-ftue", false, false, false, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("feed-recaps-shelf", true, true, true, false));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("profile-recaps-shelf", false, false, false, true));
+
+        // Hype Train chat testIDs
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("skyline-hype-train", false, false, false, false, true));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("hype-train-overlay", false, false, false, false, true));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("hype-train-callout", false, false, false, false, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("skyline-hype-train", true, true, true, true, false));
     }
 }

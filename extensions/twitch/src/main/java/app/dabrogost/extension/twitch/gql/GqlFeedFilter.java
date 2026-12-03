@@ -18,11 +18,13 @@ public final class GqlFeedFilter {
 
     public static final class Flags {
         public final boolean hideStories;
+        public final boolean hideRecaps;
         public final boolean hideFollowingTurbo;
         public final boolean hideContinueWatching;
         public final boolean hideOfflineChannels;
         public final boolean hidePromoBanners;
         public final boolean hideGiftLeaderboard;
+        public final boolean hideHypeTrain;
         public final boolean hideExtensionIcons;
         public final boolean hideExtensionPanels;
         public final boolean hideExtensionVideoOverlays;
@@ -38,12 +40,69 @@ public final class GqlFeedFilter {
                 boolean hideExtensionPanels,
                 boolean hideExtensionVideoOverlays
         ) {
+            this(
+                    hideStories,
+                    false,
+                    hideFollowingTurbo,
+                    hideContinueWatching,
+                    hideOfflineChannels,
+                    hidePromoBanners,
+                    hideGiftLeaderboard,
+                    false,
+                    hideExtensionIcons,
+                    hideExtensionPanels,
+                    hideExtensionVideoOverlays
+            );
+        }
+
+        public Flags(
+                boolean hideStories,
+                boolean hideRecaps,
+                boolean hideFollowingTurbo,
+                boolean hideContinueWatching,
+                boolean hideOfflineChannels,
+                boolean hidePromoBanners,
+                boolean hideGiftLeaderboard,
+                boolean hideExtensionIcons,
+                boolean hideExtensionPanels,
+                boolean hideExtensionVideoOverlays
+        ) {
+            this(
+                    hideStories,
+                    hideRecaps,
+                    hideFollowingTurbo,
+                    hideContinueWatching,
+                    hideOfflineChannels,
+                    hidePromoBanners,
+                    hideGiftLeaderboard,
+                    false,
+                    hideExtensionIcons,
+                    hideExtensionPanels,
+                    hideExtensionVideoOverlays
+            );
+        }
+
+        public Flags(
+                boolean hideStories,
+                boolean hideRecaps,
+                boolean hideFollowingTurbo,
+                boolean hideContinueWatching,
+                boolean hideOfflineChannels,
+                boolean hidePromoBanners,
+                boolean hideGiftLeaderboard,
+                boolean hideHypeTrain,
+                boolean hideExtensionIcons,
+                boolean hideExtensionPanels,
+                boolean hideExtensionVideoOverlays
+        ) {
             this.hideStories = hideStories;
+            this.hideRecaps = hideRecaps;
             this.hideFollowingTurbo = hideFollowingTurbo;
             this.hideContinueWatching = hideContinueWatching;
             this.hideOfflineChannels = hideOfflineChannels;
             this.hidePromoBanners = hidePromoBanners;
             this.hideGiftLeaderboard = hideGiftLeaderboard;
+            this.hideHypeTrain = hideHypeTrain;
             this.hideExtensionIcons = hideExtensionIcons;
             this.hideExtensionPanels = hideExtensionPanels;
             this.hideExtensionVideoOverlays = hideExtensionVideoOverlays;
@@ -52,11 +111,13 @@ public final class GqlFeedFilter {
         public static Flags fromConfig() {
             return new Flags(
                     GqlFeedFilterConfig.isHideStoriesEnabled(),
+                    GqlFeedFilterConfig.isHideRecapsEnabled(),
                     GqlFeedFilterConfig.isHideFollowingTurboEnabled(),
                     GqlFeedFilterConfig.isHideContinueWatchingEnabled(),
                     GqlFeedFilterConfig.isHideOfflineChannelsEnabled(),
                     GqlFeedFilterConfig.isHidePromoBannersEnabled(),
                     GqlFeedFilterConfig.isHideGiftLeaderboardEnabled(),
+                    GqlFeedFilterConfig.isHideHypeTrainEnabled(),
                     GqlFeedFilterConfig.isHideExtensionIconsEnabled(),
                     GqlFeedFilterConfig.isHideExtensionPanelsEnabled(),
                     GqlFeedFilterConfig.isHideExtensionVideoOverlaysEnabled()
@@ -73,11 +134,13 @@ public final class GqlFeedFilter {
 
         public boolean isAnyEnabled() {
             return hideStories
+                    || hideRecaps
                     || hideFollowingTurbo
                     || hideContinueWatching
                     || hideOfflineChannels
                     || hidePromoBanners
                     || hideGiftLeaderboard
+                    || hideHypeTrain
                     || hideAnyExtension();
         }
     }
@@ -121,6 +184,13 @@ public final class GqlFeedFilter {
                 || requestJson.contains("storyPreviewForChannel"))) {
             return true;
         }
+        if (flags.hideRecaps && (requestJson.contains("AnnouncementsRecapsBar")
+                || requestJson.contains("RecapsPreviews")
+                || requestJson.contains("FeedItems")
+                || requestJson.contains("MwebDiscoveryFeedPreloadQuery")
+                || requestJson.contains("announcementsRecapsBar"))) {
+            return true;
+        }
         if (flags.hideFollowingTurbo && requestJson.contains("TurboUpsellButton")) {
             return true;
         }
@@ -141,6 +211,13 @@ public final class GqlFeedFilter {
         if (flags.hideGiftLeaderboard && requestJson.contains("ChannelLeaderboards")) {
             return true;
         }
+        if (flags.hideHypeTrain && (requestJson.contains("GetOngoingHypeTrain")
+                || requestJson.contains("GetOngoingPinata")
+                || requestJson.contains("GetHypeTrainExecution")
+                || requestJson.contains("BulkAllActiveHypeTrainStatuses")
+                || requestJson.contains("hypeTrain"))) {
+            return true;
+        }
         if (flags.hideAnyExtension() && (requestJson.contains("MobileExtensionsForChannel")
                 || requestJson.contains("ChannelExtensionsQuery")
                 || requestJson.contains("selfInstalledExtensions"))) {
@@ -154,7 +231,7 @@ public final class GqlFeedFilter {
     }
 
     public static String filterPreloadedFeedJson(String preloadedJson, Flags flags) {
-        if (preloadedJson == null || preloadedJson.isEmpty() || !flags.hideStories) {
+        if (preloadedJson == null || preloadedJson.isEmpty() || (!flags.hideStories && !flags.hideRecaps)) {
             return preloadedJson;
         }
         try {
@@ -165,7 +242,14 @@ public final class GqlFeedFilter {
             JSONObject root = (JSONObject) parsed;
             JSONObject data = root.optJSONObject("data");
             JSONObject target = data != null ? data : root;
-            if (stripStoriesData(target)) {
+            boolean modified = false;
+            if (flags.hideStories) {
+                modified |= stripStoriesData(target);
+            }
+            if (flags.hideRecaps) {
+                modified |= stripRecapsData(target, "");
+            }
+            if (modified) {
                 return root.toString();
             }
         } catch (Throwable ignored) {
@@ -244,6 +328,10 @@ public final class GqlFeedFilter {
 
         if (flags.hideStories) {
             modified |= stripStoriesData(data);
+        }
+
+        if (flags.hideRecaps) {
+            modified |= stripRecapsData(data, opName);
         }
 
         if (flags.hideFollowingTurbo && "TurboUpsellButton".equals(opName)) {
@@ -329,6 +417,10 @@ public final class GqlFeedFilter {
             }
         }
 
+        if (flags.hideHypeTrain) {
+            modified |= stripHypeTrainData(data);
+        }
+
         if (flags.hideAnyExtension()) {
             // RN MobileExtensionsForChannel: data.user.channel.selfInstalledExtensions
             JSONObject user = data.optJSONObject("user");
@@ -344,6 +436,145 @@ public final class GqlFeedFilter {
         }
 
         return modified;
+    }
+
+    /**
+     * Hooked from React Native's {@code WebSocketModule} text-message listener to drop live
+     * Twitch Hermes PubSub Hype Train notifications before they reach JS highlight services.
+     */
+    public static boolean shouldDropWebSocketMessage(String text) {
+        if (!GqlFeedFilterConfig.isHideHypeTrainEnabled()) {
+            return false;
+        }
+        return shouldDropWebSocketMessage(text, true);
+    }
+
+    public static boolean shouldDropWebSocketMessage(String text, boolean hideHypeTrain) {
+        if (!hideHypeTrain || text == null || text.isEmpty()) {
+            return false;
+        }
+        if (!text.contains("hype-train-") && !text.contains("pinata-")) {
+            return false;
+        }
+        if (text.charAt(0) != '{') {
+            return false;
+        }
+        try {
+            JSONObject root = new JSONObject(text);
+            if (!"notification".equals(root.optString("type", ""))) {
+                return false;
+            }
+            JSONObject notification = root.optJSONObject("notification");
+            if (notification == null || !"pubsub".equals(notification.optString("type", ""))) {
+                return false;
+            }
+            String pubsubPayload = notification.optString("pubsub", "");
+            if (pubsubPayload.isEmpty()) {
+                return false;
+            }
+            JSONObject inner = new JSONObject(pubsubPayload);
+            String innerType = inner.optString("type", "");
+            return innerType.startsWith("hype-train-") || innerType.startsWith("pinata-");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean stripHypeTrainData(JSONObject data) throws JSONException {
+        boolean modified = false;
+        JSONObject user = data.optJSONObject("user");
+        JSONObject channel = user != null ? user.optJSONObject("channel") : null;
+        if (channel != null) {
+            JSONObject hypeTrain = channel.optJSONObject("hypeTrain");
+            if (hypeTrain != null) {
+                if (hypeTrain.has("execution") && !hypeTrain.isNull("execution")) {
+                    hypeTrain.put("execution", JSONObject.NULL);
+                    modified = true;
+                }
+                if (hypeTrain.has("approaching") && !hypeTrain.isNull("approaching")) {
+                    hypeTrain.put("approaching", JSONObject.NULL);
+                    modified = true;
+                }
+            }
+        }
+        JSONArray activeStatuses = data.optJSONArray("allActiveHypeTrainStatuses");
+        if (activeStatuses != null && activeStatuses.length() > 0) {
+            data.put("allActiveHypeTrainStatuses", new JSONArray());
+            modified = true;
+        }
+        return modified;
+    }
+
+    private static boolean stripRecapsData(JSONObject data, String opName) throws JSONException {
+        boolean modified = false;
+
+        JSONObject recapsBar = data.optJSONObject("announcementsRecapsBar");
+        if (recapsBar != null) {
+            if (recapsBar.has("creatorSelfRecap") && !recapsBar.isNull("creatorSelfRecap")) {
+                recapsBar.put("creatorSelfRecap", JSONObject.NULL);
+                modified = true;
+            }
+            JSONArray items = recapsBar.optJSONArray("items");
+            if (items != null && items.length() > 0) {
+                recapsBar.put("items", new JSONArray());
+                modified = true;
+            }
+        }
+
+        if ("RecapsPreviews".equals(opName)) {
+            JSONObject storyPreviews = data.optJSONObject("storyPreviewsWithOrder");
+            if (storyPreviews != null) {
+                JSONArray previews = storyPreviews.optJSONArray("previews");
+                if (previews != null && previews.length() > 0) {
+                    storyPreviews.put("previews", new JSONArray());
+                    modified = true;
+                }
+                if (storyPreviews.optBoolean("hasNextPage", false)) {
+                    storyPreviews.put("hasNextPage", false);
+                    modified = true;
+                }
+            }
+        }
+
+        JSONObject feedItems = data.optJSONObject("feedItems");
+        JSONArray edges = feedItems != null ? feedItems.optJSONArray("edges") : null;
+        if (edges != null && edges.length() > 0) {
+            JSONArray kept = new JSONArray();
+            boolean removedAny = false;
+            for (int i = 0; i < edges.length(); i++) {
+                JSONObject edge = edges.optJSONObject(i);
+                if (edge != null && isFeedRecapEdge(edge)) {
+                    removedAny = true;
+                } else {
+                    kept.put(edges.get(i));
+                }
+            }
+            if (removedAny) {
+                feedItems.put("edges", kept);
+                modified = true;
+            }
+        }
+
+        return modified;
+    }
+
+    private static boolean isFeedRecapEdge(JSONObject edge) {
+        if ("FeedRecap".equals(edge.optString("__typename", ""))) {
+            return true;
+        }
+        JSONObject node = edge.optJSONObject("node");
+        if (node == null) {
+            return false;
+        }
+        if ("FeedRecap".equals(node.optString("__typename", ""))) {
+            return true;
+        }
+        JSONObject item = node.optJSONObject("item");
+        if (item != null && "FeedRecap".equals(item.optString("__typename", ""))) {
+            return true;
+        }
+        JSONObject content = node.optJSONObject("content");
+        return content != null && "FeedRecap".equals(content.optString("__typename", ""));
     }
 
     private static boolean stripStoriesData(JSONObject data) throws JSONException {

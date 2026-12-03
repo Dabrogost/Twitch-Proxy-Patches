@@ -16,6 +16,10 @@ public final class GqlFeedFilterConfig {
         return false;
     }
 
+    public static boolean isHideRecapsEnabled() {
+        return false;
+    }
+
     public static boolean isHideFollowingTurboEnabled() {
         return false;
     }
@@ -33,6 +37,10 @@ public final class GqlFeedFilterConfig {
     }
 
     public static boolean isHideGiftLeaderboardEnabled() {
+        return false;
+    }
+
+    public static boolean isHideHypeTrainEnabled() {
         return false;
     }
 
@@ -56,11 +64,13 @@ public final class GqlFeedFilterConfig {
 
     public static boolean isAnyFilterEnabled() {
         return isHideStoriesEnabled()
+                || isHideRecapsEnabled()
                 || isHideFollowingTurboEnabled()
                 || isHideContinueWatchingEnabled()
                 || isHideOfflineChannelsEnabled()
                 || isHidePromoBannersEnabled()
                 || isHideGiftLeaderboardEnabled()
+                || isHideHypeTrainEnabled()
                 || isAnyExtensionFilterEnabled();
     }
 }

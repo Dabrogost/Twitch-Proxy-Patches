@@ -69,12 +69,22 @@ public final class UiFilterHelpers {
         return false;
     }
 
+    public static boolean isHideRnRecapsShelfEnabled() {
+        return false;
+    }
+
+    public static boolean isHideRnHypeTrainEnabled() {
+        return false;
+    }
+
     public static boolean shouldHideRnTestId(String testId) {
         return shouldHideRnTestId(
                 testId,
                 isHideRnCastButtonEnabled(),
                 isHideRnShareButtonEnabled(),
-                isHideRnCreateClipButtonEnabled()
+                isHideRnCreateClipButtonEnabled(),
+                isHideRnRecapsShelfEnabled(),
+                isHideRnHypeTrainEnabled()
         );
     }
 
@@ -83,6 +93,27 @@ public final class UiFilterHelpers {
             boolean hideCast,
             boolean hideShare,
             boolean hideClip
+    ) {
+        return shouldHideRnTestId(testId, hideCast, hideShare, hideClip, false, false);
+    }
+
+    public static boolean shouldHideRnTestId(
+            String testId,
+            boolean hideCast,
+            boolean hideShare,
+            boolean hideClip,
+            boolean hideRecapsShelf
+    ) {
+        return shouldHideRnTestId(testId, hideCast, hideShare, hideClip, hideRecapsShelf, false);
+    }
+
+    public static boolean shouldHideRnTestId(
+            String testId,
+            boolean hideCast,
+            boolean hideShare,
+            boolean hideClip,
+            boolean hideRecapsShelf,
+            boolean hideHypeTrain
     ) {
         if (testId == null || testId.isEmpty()) {
             return false;
@@ -102,6 +133,16 @@ public final class UiFilterHelpers {
         if (hideClip && ("theatre-clip-button".equals(testId)
                 || "theatre-clip-button-overlay-region".equals(testId)
                 || "player-controls-clips".equals(testId))) {
+            return true;
+        }
+        if (hideRecapsShelf && ("feed-recaps-shelf-absorb".equals(testId)
+                || "feed-recaps-shelf".equals(testId)
+                || "feed-recaps-shelf-ftue".equals(testId))) {
+            return true;
+        }
+        if (hideHypeTrain && ("skyline-hype-train".equals(testId)
+                || "hype-train-overlay".equals(testId)
+                || "hype-train-callout".equals(testId))) {
             return true;
         }
         return false;

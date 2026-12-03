@@ -174,4 +174,112 @@ public class GqlFeedFilterTest {
             );
         }
     }
+
+    @Test
+    public void filtersHomeRecapsQueriesAndFeedRecapItemsWithoutAffectingStories() throws Exception {
+        GqlFeedFilter.Flags recapsOnly = new GqlFeedFilter.Flags(
+                false, true, false, false, false, false, false, false, false, false
+        );
+
+        // 1. Both React Native (AnnouncementsRecapsBar) and native (AnnouncementsRecapsBarQuery)
+        for (String opName : new String[]{"AnnouncementsRecapsBar", "AnnouncementsRecapsBarQuery"}) {
+            String req = "{\"operationName\":\"" + opName + "\",\"variables\":{\"limit\":20}}";
+            assertTrue("Should inspect " + opName, GqlFeedFilter.shouldInspectRequest(req, recapsOnly));
+
+            String resp = "{\"data\":{\"announcementsRecapsBar\":{"
+                    + "\"creatorSelfRecap\":{\"id\":\"self-1\",\"title\":\"My Recap\"},"
+                    + "\"items\":[{\"channel\":{\"login\":\"caseoh_\"},\"content\":{\"__typename\":\"Recap\",\"id\":\"r1\"}}]"
+                    + "}}}";
+            String out = GqlFeedFilter.filterResponseJson(req, resp, recapsOnly);
+            assertNotNull("Should filter " + opName, out);
+            JSONObject bar = new JSONObject(out).getJSONObject("data").getJSONObject("announcementsRecapsBar");
+            assertTrue(bar.isNull("creatorSelfRecap"));
+            assertEquals(0, bar.getJSONArray("items").length());
+        }
+
+        // 2. RecapsPreviews is cleared when hideRecaps=true, while StoryShelfPreviews stays untouched
+        String recapsPrevReq = "{\"operationName\":\"RecapsPreviews\"}";
+        assertTrue(GqlFeedFilter.shouldInspectRequest(recapsPrevReq, recapsOnly));
+        String recapsPrevResp = "{\"data\":{\"storyPreviewsWithOrder\":{\"previews\":[{\"id\":\"rp1\"}],\"hasNextPage\":true}}}";
+        String recapsPrevOut = GqlFeedFilter.filterResponseJson(recapsPrevReq, recapsPrevResp, recapsOnly);
+        assertNotNull(recapsPrevOut);
+        JSONObject rpObj = new JSONObject(recapsPrevOut).getJSONObject("data").getJSONObject("storyPreviewsWithOrder");
+        assertEquals(0, rpObj.getJSONArray("previews").length());
+        assertFalse(rpObj.getBoolean("hasNextPage"));
+
+        String storiesReq = "{\"operationName\":\"StoryShelfPreviews\"}";
+        assertFalse(GqlFeedFilter.shouldInspectRequest(storiesReq, recapsOnly));
+        assertNull(GqlFeedFilter.filterResponseJson(storiesReq, recapsPrevResp, recapsOnly));
+
+        // 3. FeedItems removes FeedRecap edges while preserving FeedStream edges
+        String feedReq = "{\"operationName\":\"FeedItems\"}";
+        assertTrue(GqlFeedFilter.shouldInspectRequest(feedReq, recapsOnly));
+        String feedResp = "{\"data\":{\"feedItems\":{\"edges\":["
+                + "{\"node\":{\"__typename\":\"FeedRecap\",\"id\":\"fr1\"}},"
+                + "{\"node\":{\"__typename\":\"FeedItem\",\"item\":{\"__typename\":\"FeedRecap\",\"id\":\"fr2\"}}},"
+                + "{\"node\":{\"__typename\":\"FeedItem\",\"item\":{\"__typename\":\"FeedStream\",\"id\":\"fs1\"}}}"
+                + "]}}}";
+        String feedOut = GqlFeedFilter.filterResponseJson(feedReq, feedResp, recapsOnly);
+        assertNotNull(feedOut);
+        JSONArray edges = new JSONObject(feedOut).getJSONObject("data")
+                .getJSONObject("feedItems").getJSONArray("edges");
+        assertEquals(1, edges.length());
+        assertEquals("fs1", edges.getJSONObject(0).getJSONObject("node").getJSONObject("item").getString("id"));
+    }
+
+    @Test
+    public void filtersHypeTrainGqlAndHermesPubSubMessages() throws Exception {
+        GqlFeedFilter.Flags hypeOnly = new GqlFeedFilter.Flags(
+                false, false, false, false, false, false, false, true, false, false, false
+        );
+
+        // 1. Channel Hype Train queries (RN + Native)
+        for (String opName : new String[]{"GetOngoingHypeTrain", "GetOngoingPinata", "GetHypeTrainExecution"}) {
+            String req = "{\"operationName\":\"" + opName + "\",\"variables\":{\"channelID\":\"123\"}}";
+            assertTrue("Should inspect " + opName, GqlFeedFilter.shouldInspectRequest(req, hypeOnly));
+
+            String resp = "{\"data\":{\"user\":{\"id\":\"123\",\"channel\":{\"id\":\"123\",\"hypeTrain\":{"
+                    + "\"execution\":{\"id\":\"ht-1\",\"isActive\":true},"
+                    + "\"approaching\":{\"id\":\"app-1\"}"
+                    + "}}}}}";
+            String out = GqlFeedFilter.filterResponseJson(req, resp, hypeOnly);
+            assertNotNull("Should filter " + opName, out);
+            JSONObject ht = new JSONObject(out).getJSONObject("data").getJSONObject("user")
+                    .getJSONObject("channel").getJSONObject("hypeTrain");
+            assertTrue(ht.isNull("execution"));
+            assertTrue(ht.isNull("approaching"));
+        }
+
+        // 2. Bulk active hype train statuses
+        String bulkReq = "{\"operationName\":\"BulkAllActiveHypeTrainStatuses\"}";
+        assertTrue(GqlFeedFilter.shouldInspectRequest(bulkReq, hypeOnly));
+        String bulkResp = "{\"data\":{\"allActiveHypeTrainStatuses\":[{\"id\":\"ht-1\",\"level\":3}]}}";
+        String bulkOut = GqlFeedFilter.filterResponseJson(bulkReq, bulkResp, hypeOnly);
+        assertNotNull(bulkOut);
+        assertEquals(0, new JSONObject(bulkOut).getJSONObject("data")
+                .getJSONArray("allActiveHypeTrainStatuses").length());
+
+        // 3. Live Hermes PubSub WebSocket notifications
+        String wsHypeStart = "{\"type\":\"notification\",\"notification\":{\"type\":\"pubsub\","
+                + "\"pubsub\":\"{\\\"type\\\":\\\"hype-train-start\\\",\\\"data\\\":{\\\"id\\\":\\\"ht-1\\\"}}\"}}";
+        String wsHypeApproaching = "{\"type\":\"notification\",\"notification\":{\"type\":\"pubsub\","
+                + "\"pubsub\":\"{\\\"type\\\":\\\"hype-train-approaching\\\",\\\"data\\\":{}}\"}}";
+        String wsHypeRewards = "{\"type\":\"notification\",\"notification\":{\"type\":\"pubsub\","
+                + "\"pubsub\":\"{\\\"type\\\":\\\"hype-train-rewards\\\",\\\"data\\\":{}}\"}}";
+        String wsPinata = "{\"type\":\"notification\",\"notification\":{\"type\":\"pubsub\","
+                + "\"pubsub\":\"{\\\"type\\\":\\\"pinata-update\\\",\\\"data\\\":{}}\"}}";
+        String wsOtherPubsub = "{\"type\":\"notification\",\"notification\":{\"type\":\"pubsub\","
+                + "\"pubsub\":\"{\\\"type\\\":\\\"POLL_CREATE\\\",\\\"data\\\":{}}\"}}";
+        String wsChatIrc = "@badge-info=;badges= :user!user@user.tmi.twitch.tv PRIVMSG #chan :hype-train-start lol";
+        String wsSubscribeAck = "{\"type\":\"subscribeResponse\",\"subscribeResponse\":{\"result\":\"ok\"}}";
+
+        assertTrue(GqlFeedFilter.shouldDropWebSocketMessage(wsHypeStart, true));
+        assertTrue(GqlFeedFilter.shouldDropWebSocketMessage(wsHypeApproaching, true));
+        assertTrue(GqlFeedFilter.shouldDropWebSocketMessage(wsHypeRewards, true));
+        assertTrue(GqlFeedFilter.shouldDropWebSocketMessage(wsPinata, true));
+        assertFalse(GqlFeedFilter.shouldDropWebSocketMessage(wsHypeStart, false));
+        assertFalse(GqlFeedFilter.shouldDropWebSocketMessage(wsOtherPubsub, true));
+        assertFalse(GqlFeedFilter.shouldDropWebSocketMessage(wsChatIrc, true));
+        assertFalse(GqlFeedFilter.shouldDropWebSocketMessage(wsSubscribeAck, true));
+    }
 }
