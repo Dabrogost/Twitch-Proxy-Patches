@@ -6,6 +6,7 @@ import app.dabrogost.patches.twitch.common.findSingleClass
 import app.dabrogost.patches.twitch.common.hasToStringLiteral
 import app.dabrogost.patches.twitch.common.replaceMethodBody
 import app.dabrogost.patches.twitch.common.twitchGqlFilterBasePatch
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 
@@ -19,16 +20,29 @@ val hideContinueWatchingPatch = bytecodePatch(
     dependsOn(twitchGqlFilterBasePatch)
 
     execute {
-        // 1. React Native Following feed ContinueWatchingFeedVod GQL filter
+        // 1. GQL filter for ContinueWatchingFeedVod, ResumeWatchingVideosQuery, and feed queries with viewedVideos
         enableGqlFilterFlag("isHideContinueWatchingEnabled")
 
-        // 2. Native Following feed ResumeWatching section: always report empty (Lj4i;->a()Z)
+        // 2. Native Following feed ResumeWatching section (Lj4i;):
+        //    Force both the stored vods list (Lj4i;->a) to empty in <init> and isEmpty() (Lj4i;->a()Z) to true,
+        //    so callers inspecting either the List field directly or isEmpty() omit the section.
         val resumeWatchingClass = findSingleClass("Following ResumeWatching section") { cls ->
             cls.hasToStringLiteral("ResumeWatching(vods=")
         }
+        val ctor = resumeWatchingClass.methods.firstOrNull {
+            it.name == "<init>" && it.parameters.size == 1 && it.parameters[0].type == "Ljava/util/List;"
+        } ?: throw PatchException("<init>(List) constructor not found on ${resumeWatchingClass.type}")
         val isEmptyMethod = resumeWatchingClass.methods.firstOrNull {
             it.parameters.isEmpty() && it.returnType == "Z"
         } ?: throw PatchException("isEmpty() method not found on ${resumeWatchingClass.type}")
+
+        ctor.addInstructions(
+            0,
+            """
+            invoke-static {}, Ljava/util/Collections;->emptyList()Ljava/util/List;
+            move-result-object p1
+            """.trimIndent(),
+        )
 
         replaceMethodBody(
             targetClass = resumeWatchingClass,

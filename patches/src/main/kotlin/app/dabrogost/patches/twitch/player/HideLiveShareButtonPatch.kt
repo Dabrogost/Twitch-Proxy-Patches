@@ -18,8 +18,12 @@ val hideLiveShareButtonPatch = bytecodePatch(
     default = true,
 ) {
     compatibleWith(TWITCH_COMPATIBILITY)
+    dependsOn(rnPlayerOverlayBasePatch)
 
     execute {
+        // 0. React Native Fabric player overlays (PlayerControlsOverlay & SkylineControlsOverlay)
+        enableRnOverlayHideFlag("isHideRnShareButtonEnabled")
+
         val live = PlayerOverlayResolver.resolveLiveOverlay(this)
 
         // Hide share_button (Lgt6;->s) immediately during overlay initialization.

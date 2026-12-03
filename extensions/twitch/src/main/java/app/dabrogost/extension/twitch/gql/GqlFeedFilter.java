@@ -125,6 +125,9 @@ public final class GqlFeedFilter {
             return true;
         }
         if (flags.hideContinueWatching && (requestJson.contains("ContinueWatchingFeedVod")
+                || requestJson.contains("ResumeWatchingVideosQuery")
+                || requestJson.contains("DiscoveryFeedFollowedLiveChannels")
+                || requestJson.contains("TabletHomeRowChannelRecsQuery")
                 || requestJson.contains("viewedVideos"))) {
             return true;
         }
@@ -251,8 +254,7 @@ public final class GqlFeedFilter {
             }
         }
 
-        if (flags.hideContinueWatching
-                && ("ContinueWatchingFeedVod".equals(opName) || opName.isEmpty())) {
+        if (flags.hideContinueWatching) {
             JSONObject currentUser = data.optJSONObject("currentUser");
             if (currentUser != null) {
                 JSONObject viewedVideos = currentUser.optJSONObject("viewedVideos");

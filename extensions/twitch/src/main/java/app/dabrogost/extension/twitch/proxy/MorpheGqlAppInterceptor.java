@@ -27,24 +27,26 @@ public final class MorpheGqlAppInterceptor {
             return OkHttpBridge.chainProceed(chain, originalRequest);
         }
 
-        GqlPlaybackProcessor.Plan plan;
+        GqlPlaybackProcessor.Plan plan = null;
         Object contentType = null;
         byte[] reqBytes = null;
         try {
             String method = OkHttpBridge.getRequestMethod(originalRequest);
             String url = OkHttpBridge.getRequestUrl(originalRequest);
-            if (!GqlPlaybackProcessor.isTargetGqlRequest(method, url)) {
-                return OkHttpBridge.chainProceed(chain, originalRequest);
+            if (GqlPlaybackProcessor.isTargetGqlRequest(method, url)) {
+                contentType = OkHttpBridge.getRequestBodyContentType(originalRequest);
+                reqBytes = OkHttpBridge.readRequestBodyBytes(originalRequest);
+                if (reqBytes != null && reqBytes.length > 0) {
+                    String jsonText = new String(reqBytes, StandardCharsets.UTF_8);
+                    plan = GqlPlaybackProcessor.analyzeRequestBody(jsonText);
+                }
             }
-            contentType = OkHttpBridge.getRequestBodyContentType(originalRequest);
-            reqBytes = OkHttpBridge.readRequestBodyBytes(originalRequest);
-            if (reqBytes == null || reqBytes.length == 0) {
-                return OkHttpBridge.chainProceed(chain, originalRequest);
-            }
-            String jsonText = new String(reqBytes, StandardCharsets.UTF_8);
-            plan = GqlPlaybackProcessor.analyzeRequestBody(jsonText);
         } catch (Throwable t) {
             Log.w(ProxyConfig.TAG, "Failed analyzing GQL request; failing open", t);
+            plan = null;
+        }
+
+        if (plan == null) {
             return OkHttpBridge.chainProceed(
                     chain,
                     rebuildFailOpenRequest(originalRequest, reqBytes, contentType)

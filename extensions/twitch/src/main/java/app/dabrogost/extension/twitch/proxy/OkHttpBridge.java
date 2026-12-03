@@ -60,6 +60,7 @@ public final class OkHttpBridge {
         Object headersBuilder = rawGetRequestBuilderHeaders(builder);
         if (stripAuth) {
             rawRemoveHeader(headersBuilder, "Authorization");
+            rawRemoveHeader(headersBuilder, "Trusted-Twitch-Session");
         }
         if (removeStripMarker) {
             rawRemoveHeader(headersBuilder, GqlPlaybackProcessor.MARKER_STRIP_AUTH);

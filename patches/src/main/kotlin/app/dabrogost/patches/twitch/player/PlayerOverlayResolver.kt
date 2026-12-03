@@ -1,13 +1,17 @@
 package app.dabrogost.patches.twitch.player
 
+import app.dabrogost.patches.shared.Constants.TWITCH_COMPATIBILITY
 import app.dabrogost.patches.twitch.common.constStrings
 import app.dabrogost.patches.twitch.common.fieldRef
 import app.dabrogost.patches.twitch.common.findSingleClass
 import app.dabrogost.patches.twitch.common.indexOfFirstInsn
 import app.dabrogost.patches.twitch.common.methodRef
+import app.dabrogost.patches.twitch.common.replaceMethodBody
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import com.android.tools.smali.dexlib2.Opcode
@@ -15,6 +19,47 @@ import com.android.tools.smali.dexlib2.iface.Field
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+
+private const val UI_FILTER_HELPERS_TYPE = "Lapp/dabrogost/extension/twitch/ui/UiFilterHelpers;"
+
+internal fun BytecodePatchContext.enableRnOverlayHideFlag(getterName: String) {
+    val helpersClass = mutableClassDefBy(UI_FILTER_HELPERS_TYPE)
+    replaceMethodBody(
+        targetClass = helpersClass,
+        methodName = getterName,
+        localsCount = 1,
+        smaliBody = """
+            const/4 v0, 0x1
+            return v0
+        """.trimIndent(),
+    )
+}
+
+internal val rnPlayerOverlayBasePatch = bytecodePatch {
+    compatibleWith(TWITCH_COMPATIBILITY)
+    extendWith("extensions/twitch.mpe")
+
+    execute {
+        val baseViewManager = mutableClassDefByOrNull(
+            "Lcom/facebook/react/uimanager/BaseViewManager;",
+        ) ?: throw PatchException("React Native BaseViewManager not found")
+        val setTestIdMethod = baseViewManager.methods.firstOrNull { m ->
+            m.name == "setTestId" &&
+                m.parameters.size == 2 &&
+                m.parameters[0].type == "Landroid/view/View;" &&
+                m.parameters[1].type == "Ljava/lang/String;" &&
+                m.returnType == "V"
+        } ?: throw PatchException("BaseViewManager.setTestId(View, String) not found")
+        val returnIdx = setTestIdMethod.instructions.indexOfLast { it.opcode == Opcode.RETURN_VOID }
+        if (returnIdx < 0) {
+            throw PatchException("RETURN_VOID missing in BaseViewManager.setTestId")
+        }
+        setTestIdMethod.addInstructions(
+            returnIdx,
+            "invoke-static/range {p1 .. p2}, $UI_FILTER_HELPERS_TYPE->onRnViewTestId(Landroid/view/View;Ljava/lang/String;)V",
+        )
+    }
+}
 
 internal data class LiveOverlaySymbols(
     val overlayClass: MutableClass,

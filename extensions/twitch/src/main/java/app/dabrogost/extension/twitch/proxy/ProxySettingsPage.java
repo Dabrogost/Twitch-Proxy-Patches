@@ -3,7 +3,7 @@ package app.dabrogost.extension.twitch.proxy;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -92,7 +92,10 @@ public final class ProxySettingsPage {
         int bgColor = themeColor(activity, android.R.attr.colorBackground, 0xFF0E0E10);
         int primaryText = themeColor(activity, android.R.attr.textColorPrimary, 0xFFFFFFFF);
         int secondaryText = themeColor(activity, android.R.attr.textColorSecondary, 0xFFBBBBBB);
-        int dropdownBg = isDarkColor(bgColor) ? 0xFF18181B : 0xFFF4F4F6;
+        boolean darkTheme = isDarkColor(bgColor);
+        // Avoid 0xFF18181B / 0xFF1F1F23 / 0xFF26262C which AmoledBlackPatch rewrites to #000000.
+        int dropdownBg = darkTheme ? 0xFF1A1A1E : 0xFFF4F4F6;
+        int dropdownBorder = darkTheme ? 0xFF3E3E46 : 0xFFD0D0D8;
 
         LinearLayout page = new LinearLayout(activity);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -154,7 +157,7 @@ public final class ProxySettingsPage {
                 if (view instanceof TextView) {
                     TextView tv = (TextView) view;
                     tv.setTextColor(primaryText);
-                    tv.setBackgroundColor(dropdownBg);
+                    tv.setBackgroundColor(Color.TRANSPARENT);
                     tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
                     tv.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
                 }
@@ -163,7 +166,17 @@ public final class ProxySettingsPage {
         };
         protocolAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         protocolSpinner.setAdapter(protocolAdapter);
-        protocolSpinner.setPopupBackgroundDrawable(new ColorDrawable(dropdownBg));
+        GradientDrawable popupBg = new GradientDrawable();
+        popupBg.setColor(dropdownBg);
+        popupBg.setCornerRadius(dp(activity, 8));
+        popupBg.setStroke(dp(activity, 1), dropdownBorder);
+        protocolSpinner.setPopupBackgroundDrawable(popupBg);
+        protocolSpinner.addOnLayoutChangeListener((v, left, top, right, bottom, ol, ot, or_, ob) -> {
+            int width = right - left;
+            if (width > 0 && protocolSpinner.getDropDownWidth() != width) {
+                protocolSpinner.setDropDownWidth(width);
+            }
+        });
         content.addView(protocolSpinner, rowParams(gap));
 
         EditText hostInput = field(activity, "proxy.example.com or full proxy URL",

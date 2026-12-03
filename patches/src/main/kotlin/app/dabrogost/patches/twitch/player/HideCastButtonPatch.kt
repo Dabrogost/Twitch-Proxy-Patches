@@ -21,8 +21,12 @@ val hideCastButtonPatch = bytecodePatch(
     default = true,
 ) {
     compatibleWith(TWITCH_COMPATIBILITY)
+    dependsOn(rnPlayerOverlayBasePatch)
 
     execute {
+        // 0. React Native Fabric player overlays (PlayerControlsOverlay & SkylineControlsOverlay)
+        enableRnOverlayHideFlag("isHideRnCastButtonEnabled")
+
         // 1. Live player overlay (Lbyx; + Lgt6;->i cast_button)
         val live = PlayerOverlayResolver.resolveLiveOverlay(this)
 

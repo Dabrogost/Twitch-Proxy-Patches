@@ -1,0 +1,34 @@
+package app.dabrogost.extension.twitch.ui;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class UiFilterHelpersTest {
+    @Test
+    public void matchesReactNativePlayerOverlayTestIdsByFlag() {
+        // Cast button testIDs
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("player-controls-cast", true, false, false));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("skyline-controls-overlay-cast", true, false, false));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("player-controls-cast", false, true, true));
+
+        // Share button testIDs
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("player-controls-share", false, true, false));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("skyline-controls-overlay-share", false, true, false));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("player-controls-share", true, false, true));
+
+        // Create Clip button testIDs
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("theatre-clip-button", false, false, true));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("player-controls-clips", false, false, true));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("theatre-clip-button-overlay-region", false, false, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("theatre-clip-button", true, true, false));
+
+        // Unrelated controls must never be hidden
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("player-controls-settings", true, true, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("player-controls-mute", true, true, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("player-controls-rotate", true, true, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("", true, true, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId(null, true, true, true));
+    }
+}

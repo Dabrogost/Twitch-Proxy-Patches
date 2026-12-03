@@ -146,4 +146,32 @@ public class GqlFeedFilterTest {
         GqlFeedFilter.Flags none = flags(false, false, false, false, false, false, false, false, false);
         assertNull(GqlFeedFilter.filterResponseJson(req, resp, none));
     }
+
+    @Test
+    public void filtersResumeWatchingAndFollowedFeedContinueWatchingQueries() throws Exception {
+        GqlFeedFilter.Flags f = flags(false, false, true, false, false, false, false, false, false);
+
+        for (String opName : new String[]{
+                "ResumeWatchingVideosQuery",
+                "DiscoveryFeedFollowedLiveChannels",
+                "TabletHomeRowChannelRecsQuery",
+                "ContinueWatchingFeedVod"
+        }) {
+            String req = "{\"operationName\":\"" + opName + "\",\"extensions\":{\"persistedQuery\":{\"version\":1}}}";
+            assertTrue("Should inspect " + opName, GqlFeedFilter.shouldInspectRequest(req, f));
+
+            String resp = "{\"data\":{\"currentUser\":{\"viewedVideos\":{\"edges\":[{\"node\":{\"id\":\"v1\"}}]}}}}";
+            String out = GqlFeedFilter.filterResponseJson(req, resp, f);
+            assertNotNull("Should filter " + opName, out);
+            assertEquals(
+                    0,
+                    new JSONObject(out)
+                            .getJSONObject("data")
+                            .getJSONObject("currentUser")
+                            .getJSONObject("viewedVideos")
+                            .getJSONArray("edges")
+                            .length()
+            );
+        }
+    }
 }

@@ -21,8 +21,12 @@ val hideCreateClipButtonPatch = bytecodePatch(
     default = true,
 ) {
     compatibleWith(TWITCH_COMPATIBILITY)
+    dependsOn(rnPlayerOverlayBasePatch)
 
     execute {
+        // 0. React Native Fabric player overlays (TheatreClipButton in PlayerControlsOverlay & SkylineControlsOverlay)
+        enableRnOverlayHideFlag("isHideRnCreateClipButtonEnabled")
+
         // 1. Live player overlay (Lbyx; + Lgt6;->k create_clip_text_button)
         val live = PlayerOverlayResolver.resolveLiveOverlay(this)
 

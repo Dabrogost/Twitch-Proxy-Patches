@@ -7,7 +7,10 @@ import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.booleanOption
 import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.resourcePatch
 import app.morphe.patcher.patch.stringOption
+import java.io.File
+import java.security.MessageDigest
 import app.morphe.patcher.util.proxy.mutableTypes.MutableClass
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.smali.InlineSmaliCompiler
@@ -26,6 +29,113 @@ private const val EXTENSION_PKG = "Lapp/dabrogost/extension/twitch/proxy/"
 
 private val SUPPORTED_PROXY_SCHEMES = setOf("https", "http", "socks5", "socks5h", "socks4a", "socks4")
 
+private val twitchProxyRnResourcesPatch = resourcePatch {
+    compatibleWith(TWITCH_COMPATIBILITY)
+
+    execute {
+        patchRnTokenBelongsToViewer(get("assets/index.android.bundle", copy = true))
+    }
+}
+
+/**
+ * Patches Hermes function `tokenBelongsToViewer(tokenViewer, reader)` in Twitch's React Native
+ * bundle so anonymous playback tokens fetched through the split-tunnel proxy (`user_id: null` ->
+ * `{ kind: "anonymous" }`) are accepted for logged-in viewers instead of being rejected by
+ * `useSeedTheatreFromPreload` / `toVideoAccessToken` / `dropTokensNotFor`.
+ *
+ * Original `anonymous` branch at +0x49..+0x53:
+ *   GetByIdShort r2, r2, 0, "kind"   (44 02 02 00 <kind>)
+ *   StrictEq     r0, r2, r3          (17 00 02 03)
+ *   Ret          r0                  (76 00)
+ *
+ * Flipping +0x50 from `0x02` (`r2`) to `0x03` (`r3`) turns `StrictEq r0, r2, r3` into
+ * `StrictEq r0, r3, r3` (`"anonymous" === "anonymous"` -> `true`) with zero offset shifts,
+ * while preserving `"unknown"` rejection and logged-in viewer ID matching for non-anonymous tokens.
+ */
+private fun patchRnTokenBelongsToViewer(bundle: File) {
+    if (!bundle.isFile) {
+        throw PatchException("Could not find Twitch's React Native bundle")
+    }
+    val data = bundle.readBytes()
+    if (data.size < 128) {
+        throw PatchException("React Native bundle is unexpectedly small (${data.size} bytes)")
+    }
+
+    val funcLen = 88
+    val matches = mutableListOf<Int>()
+    val limit = data.size - 20 - funcLen
+    var i = 0
+    while (i <= limit) {
+        if (matchesTokenBelongsToViewer(data, i)) {
+            matches += i
+            i += funcLen
+        } else {
+            i++
+        }
+    }
+
+    if (matches.size != 1) {
+        throw PatchException(
+            "Expected exactly 1 Hermes tokenBelongsToViewer match in assets/index.android.bundle, found ${matches.size}",
+        )
+    }
+
+    val targetOffset = matches[0] + 0x50
+    data[targetOffset] = 0x03
+
+    val hashOffset = data.size - 20
+    MessageDigest.getInstance("SHA-1").digest(data.copyOfRange(0, hashOffset))
+        .copyInto(data, hashOffset)
+    bundle.writeBytes(data)
+}
+
+private fun matchesTokenBelongsToViewer(d: ByteArray, o: Int): Boolean {
+    // 00: LoadParam r4, 1
+    if (d[o] != 0x89.toByte() || d[o + 1] != 0x04.toByte() || d[o + 2] != 0x01.toByte()) return false
+    // 03: GetByIdShort r2, r4, 0, <kind>
+    if (d[o + 3] != 0x44.toByte() || d[o + 4] != 0x02.toByte() || d[o + 5] != 0x04.toByte() || d[o + 6] != 0x00.toByte()) return false
+    val kindId = d[o + 7]
+    // 08: LoadConstString r5, <unknown>
+    if (d[o + 8] != 0x90.toByte() || d[o + 9] != 0x05.toByte()) return false
+    // 0c: JStrictEqual +0x48, r2, r5
+    if (d[o + 0x0c] != 0xd3.toByte() || d[o + 0x0d] != 0x48.toByte() || d[o + 0x0e] != 0x02.toByte() || d[o + 0x0f] != 0x05.toByte()) return false
+    // 10: LoadParam r2, 2
+    if (d[o + 0x10] != 0x89.toByte() || d[o + 0x11] != 0x02.toByte() || d[o + 0x12] != 0x02.toByte()) return false
+    // 13: GetByIdShort r3, r2, 0, <kind>
+    if (d[o + 0x13] != 0x44.toByte() || d[o + 0x14] != 0x03.toByte() || d[o + 0x15] != 0x02.toByte() || d[o + 0x16] != 0x00.toByte() || d[o + 0x17] != kindId) return false
+    // 18: JStrictEqual +0x3c, r3, r5
+    if (d[o + 0x18] != 0xd3.toByte() || d[o + 0x19] != 0x3c.toByte() || d[o + 0x1a] != 0x03.toByte() || d[o + 0x1b] != 0x05.toByte()) return false
+    // 1c: GetByIdShort r5, r4, 0, <kind>
+    if (d[o + 0x1c] != 0x44.toByte() || d[o + 0x1d] != 0x05.toByte() || d[o + 0x1e] != 0x04.toByte() || d[o + 0x1f] != 0x00.toByte() || d[o + 0x20] != kindId) return false
+    // 21: LoadConstString r3, <anonymous>
+    if (d[o + 0x21] != 0x90.toByte() || d[o + 0x22] != 0x03.toByte()) return false
+    // 25: JStrictEqual +0x24, r5, r3
+    if (d[o + 0x25] != 0xd3.toByte() || d[o + 0x26] != 0x24.toByte() || d[o + 0x27] != 0x05.toByte() || d[o + 0x28] != 0x03.toByte()) return false
+    // 29: GetByIdShort r6, r2, 0, <kind>
+    if (d[o + 0x29] != 0x44.toByte() || d[o + 0x2a] != 0x06.toByte() || d[o + 0x2b] != 0x02.toByte() || d[o + 0x2c] != 0x00.toByte() || d[o + 0x2d] != kindId) return false
+    // 2e: LoadConstString r5, <viewer>
+    if (d[o + 0x2e] != 0x90.toByte() || d[o + 0x2f] != 0x05.toByte()) return false
+    // 32: StrictEq r0, r6, r5
+    if (d[o + 0x32] != 0x17.toByte() || d[o + 0x33] != 0x00.toByte() || d[o + 0x34] != 0x06.toByte() || d[o + 0x35] != 0x05.toByte()) return false
+    // 36: JmpFalse +0x11, r0
+    if (d[o + 0x36] != 0xb2.toByte() || d[o + 0x37] != 0x11.toByte() || d[o + 0x38] != 0x00.toByte()) return false
+    // 39: GetByIdShort r5, r4, 1, <id>
+    if (d[o + 0x39] != 0x44.toByte() || d[o + 0x3a] != 0x05.toByte() || d[o + 0x3b] != 0x04.toByte() || d[o + 0x3c] != 0x01.toByte()) return false
+    val idField = d[o + 0x3d]
+    // 3e: GetByIdShort r4, r2, 1, <id>
+    if (d[o + 0x3e] != 0x44.toByte() || d[o + 0x3f] != 0x04.toByte() || d[o + 0x40] != 0x02.toByte() || d[o + 0x41] != 0x01.toByte() || d[o + 0x42] != idField) return false
+    // 43: StrictEq r0, r5, r4; 47: Ret r0
+    if (d[o + 0x43] != 0x17.toByte() || d[o + 0x44] != 0x00.toByte() || d[o + 0x45] != 0x05.toByte() || d[o + 0x46] != 0x04.toByte()) return false
+    if (d[o + 0x47] != 0x76.toByte() || d[o + 0x48] != 0x00.toByte()) return false
+    // 49: GetByIdShort r2, r2, 0, <kind>
+    if (d[o + 0x49] != 0x44.toByte() || d[o + 0x4a] != 0x02.toByte() || d[o + 0x4b] != 0x02.toByte() || d[o + 0x4c] != 0x00.toByte() || d[o + 0x4d] != kindId) return false
+    // 4e: StrictEq r0, r2, r3; 52: Ret r0
+    if (d[o + 0x4e] != 0x17.toByte() || d[o + 0x4f] != 0x00.toByte() || d[o + 0x50] != 0x02.toByte() || d[o + 0x51] != 0x03.toByte()) return false
+    if (d[o + 0x52] != 0x76.toByte() || d[o + 0x53] != 0x00.toByte()) return false
+    // 54: LoadConstFalse r0; 56: Ret r0
+    return d[o + 0x54] == 0x96.toByte() && d[o + 0x55] == 0x00.toByte() && d[o + 0x56] == 0x76.toByte() && d[o + 0x57] == 0x00.toByte()
+}
+
 @Suppress("unused")
 val twitchHttpsProxyPatch = bytecodePatch(
     name = "Twitch Proxy",
@@ -33,6 +143,7 @@ val twitchHttpsProxyPatch = bytecodePatch(
     default = true,
 ) {
     compatibleWith(TWITCH_COMPATIBILITY)
+    dependsOn(twitchProxyRnResourcesPatch)
     extendWith("extensions/twitch.mpe")
 
     val proxyUrlOption = stringOption(
