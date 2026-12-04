@@ -231,4 +231,25 @@ public class ThirdPartyEmotesTest {
         // "peepoGiggles" is 0-11, U+034F is cp 12, space is cp 13, second "peepoGiggles" is 14-25
         assertTrue(rewritten.contains("emotes=m3p_7tv_60ae958e:0-11,14-25;"));
     }
+
+    @Test
+    public void sevenTvAnimatedEmotePrefersGifUrlEvenWhenFilesListOnlyWebp() {
+        String sevenTvJson = "{\"emote_set\":{\"emotes\":[{"
+                + "\"id\":\"01HC2F2VC80009NC1Q0NCNFE63\","
+                + "\"name\":\"mhm\","
+                + "\"flags\":0,"
+                + "\"data\":{"
+                + "\"animated\":true,"
+                + "\"flags\":0,"
+                + "\"host\":{\"url\":\"//cdn.7tv.app/emote/01HC2F2VC80009NC1Q0NCNFE63\","
+                + "\"files\":[{\"name\":\"1x.webp\",\"format\":\"WEBP\",\"width\":32,\"height\":32},"
+                + "{\"name\":\"2x.webp\",\"format\":\"WEBP\",\"width\":64,\"height\":64}]}"
+                + "}}]}}";
+        List<ThirdPartyEmote> parsed = ThirdPartyEmoteStore.parseSevenTvUser(sevenTvJson);
+        assertEquals(1, parsed.size());
+        ThirdPartyEmote mhm = parsed.get(0);
+        assertTrue(mhm.animated);
+        assertEquals("https://cdn.7tv.app/emote/01HC2F2VC80009NC1Q0NCNFE63/2x.gif", mhm.urlFor(2, true));
+        assertEquals("https://cdn.7tv.app/emote/01HC2F2VC80009NC1Q0NCNFE63/2x.webp", mhm.urlFor(2, false));
+    }
 }

@@ -25,7 +25,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Thread-safe emote registry and background fetcher for 7TV, BetterTTV (BTTV), and FrankerFaceZ (FFZ)
@@ -34,8 +37,9 @@ import java.util.concurrent.TimeUnit;
 public final class ThirdPartyEmoteStore {
     private static final long GLOBAL_TTL_MS = 30L * 60_000L;
     private static final long CHANNEL_TTL_MS = 15L * 60_000L;
-    private static final int FETCH_TIMEOUT_MS = 4_500;
-    private static final int MAX_API_BYTES = 2 * 1024 * 1024;
+    private static final long ERROR_RETRY_TTL_MS = 30_000L;
+    private static final int FETCH_TIMEOUT_MS = 10_000;
+    private static final int MAX_API_BYTES = 16 * 1024 * 1024;
     private static final int SEVENTV_FLAG_ZERO_WIDTH = 256;
 
     private static final Set<String> BTTV_ZERO_WIDTH_CODES = Collections.unmodifiableSet(
@@ -50,6 +54,19 @@ public final class ThirdPartyEmoteStore {
         t.setDaemon(true);
         return t;
     });
+    private static final ExecutorService PROVIDER_EXECUTOR = new ThreadPoolExecutor(
+            0,
+            12,
+            30L,
+            TimeUnit.SECONDS,
+            new SynchronousQueue<>(),
+            r -> {
+                Thread t = new Thread(r, "morphe-3p-fetch");
+                t.setDaemon(true);
+                return t;
+            },
+            new ThreadPoolExecutor.CallerRunsPolicy()
+    );
 
     private static final ConcurrentHashMap<ThirdPartyEmote.Provider, CachedSet> GLOBAL_SETS =
             new ConcurrentHashMap<>();
@@ -66,14 +83,21 @@ public final class ThirdPartyEmoteStore {
     public static final class CachedSet {
         public final List<ThirdPartyEmote> emotes;
         public final long fetchedAtMs;
+        public final boolean hadError;
 
         CachedSet(List<ThirdPartyEmote> emotes, long fetchedAtMs) {
+            this(emotes, fetchedAtMs, false);
+        }
+
+        CachedSet(List<ThirdPartyEmote> emotes, long fetchedAtMs, boolean hadError) {
             this.emotes = emotes;
             this.fetchedAtMs = fetchedAtMs;
+            this.hadError = hadError;
         }
 
         boolean isExpired(long ttlMs) {
-            return System.currentTimeMillis() - fetchedAtMs > ttlMs;
+            long effectiveTtl = hadError ? Math.min(ttlMs, ERROR_RETRY_TTL_MS) : ttlMs;
+            return System.currentTimeMillis() - fetchedAtMs > effectiveTtl;
         }
     }
 
@@ -82,6 +106,7 @@ public final class ThirdPartyEmoteStore {
         public final List<ThirdPartyEmote> bttv;
         public final List<ThirdPartyEmote> ffz;
         public final long fetchedAtMs;
+        public final boolean hadError;
 
         CachedChannelSets(
                 List<ThirdPartyEmote> sevenTv,
@@ -89,14 +114,26 @@ public final class ThirdPartyEmoteStore {
                 List<ThirdPartyEmote> ffz,
                 long fetchedAtMs
         ) {
+            this(sevenTv, bttv, ffz, fetchedAtMs, false);
+        }
+
+        CachedChannelSets(
+                List<ThirdPartyEmote> sevenTv,
+                List<ThirdPartyEmote> bttv,
+                List<ThirdPartyEmote> ffz,
+                long fetchedAtMs,
+                boolean hadError
+        ) {
             this.sevenTv = sevenTv;
             this.bttv = bttv;
             this.ffz = ffz;
             this.fetchedAtMs = fetchedAtMs;
+            this.hadError = hadError;
         }
 
         boolean isExpired() {
-            return System.currentTimeMillis() - fetchedAtMs > CHANNEL_TTL_MS;
+            long effectiveTtl = hadError ? ERROR_RETRY_TTL_MS : CHANNEL_TTL_MS;
+            return System.currentTimeMillis() - fetchedAtMs > effectiveTtl;
         }
     }
 
@@ -295,8 +332,13 @@ public final class ThirdPartyEmoteStore {
         Future<?> submitted = EXECUTOR.submit(() -> {
             try {
                 List<ThirdPartyEmote> loaded = fetchGlobalProvider(provider);
-                GLOBAL_SETS.put(provider, new CachedSet(loaded, System.currentTimeMillis()));
-                indexEmotes(loaded);
+                boolean hadError = loaded == null;
+                List<ThirdPartyEmote> safe = loaded != null ? loaded : Collections.emptyList();
+                GLOBAL_SETS.put(provider, new CachedSet(safe, System.currentTimeMillis(), hadError));
+                indexEmotes(safe);
+                Log.i(ThirdPartyEmoteConfig.TAG,
+                        "Loaded global " + provider.displayName + " emotes: " + safe.size()
+                                + (hadError ? " (retryable error)" : ""));
             } catch (Throwable t) {
                 Log.w(ThirdPartyEmoteConfig.TAG, "Failed fetching global " + provider.displayName + " emotes", t);
             } finally {
@@ -320,13 +362,36 @@ public final class ThirdPartyEmoteStore {
         Future<?> submitted = EXECUTOR.submit(() -> {
             try {
                 ThirdPartyEmoteConfig.Snapshot cfg = ThirdPartyEmoteConfig.Snapshot.live();
-                List<ThirdPartyEmote> stv = cfg.sevenTv ? fetchSevenTvChannel(channelId) : Collections.emptyList();
-                List<ThirdPartyEmote> bttv = cfg.bttv ? fetchBttvChannel(channelId) : Collections.emptyList();
-                List<ThirdPartyEmote> ffz = cfg.ffz ? fetchFfzChannel(channelId) : Collections.emptyList();
-                CHANNEL_SETS.put(channelId, new CachedChannelSets(stv, bttv, ffz, System.currentTimeMillis()));
+                Future<List<ThirdPartyEmote>> stvFuture = cfg.sevenTv
+                        ? PROVIDER_EXECUTOR.submit(() -> fetchSevenTvChannel(channelId))
+                        : null;
+                Future<List<ThirdPartyEmote>> bttvFuture = cfg.bttv
+                        ? PROVIDER_EXECUTOR.submit(() -> fetchBttvChannel(channelId))
+                        : null;
+                Future<List<ThirdPartyEmote>> ffzFuture = cfg.ffz
+                        ? PROVIDER_EXECUTOR.submit(() -> fetchFfzChannel(channelId))
+                        : null;
+
+                List<ThirdPartyEmote> stvRaw = awaitProviderFuture(stvFuture);
+                List<ThirdPartyEmote> bttvRaw = awaitProviderFuture(bttvFuture);
+                List<ThirdPartyEmote> ffzRaw = awaitProviderFuture(ffzFuture);
+
+                boolean hadError = (cfg.sevenTv && stvRaw == null)
+                        || (cfg.bttv && bttvRaw == null)
+                        || (cfg.ffz && ffzRaw == null);
+                List<ThirdPartyEmote> stv = stvRaw != null ? stvRaw : Collections.emptyList();
+                List<ThirdPartyEmote> bttv = bttvRaw != null ? bttvRaw : Collections.emptyList();
+                List<ThirdPartyEmote> ffz = ffzRaw != null ? ffzRaw : Collections.emptyList();
+
+                CHANNEL_SETS.put(channelId, new CachedChannelSets(
+                        stv, bttv, ffz, System.currentTimeMillis(), hadError));
                 indexEmotes(stv);
                 indexEmotes(bttv);
                 indexEmotes(ffz);
+                Log.i(ThirdPartyEmoteConfig.TAG,
+                        "Loaded channel " + channelId + " emotes: 7TV=" + stv.size()
+                                + " BTTV=" + bttv.size() + " FFZ=" + ffz.size()
+                                + (hadError ? " (partial/retryable)" : ""));
             } catch (Throwable t) {
                 Log.w(ThirdPartyEmoteConfig.TAG, "Failed fetching channel emotes for " + channelId, t);
             } finally {
@@ -337,19 +402,33 @@ public final class ThirdPartyEmoteStore {
         return submitted;
     }
 
+    private static List<ThirdPartyEmote> awaitProviderFuture(Future<List<ThirdPartyEmote>> future) {
+        if (future == null) {
+            return Collections.emptyList();
+        }
+        try {
+            return future.get(FETCH_TIMEOUT_MS + 2_000L, TimeUnit.MILLISECONDS);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     private static List<ThirdPartyEmote> fetchGlobalProvider(ThirdPartyEmote.Provider provider) {
         switch (provider) {
             case SEVENTV: {
-                String json = httpGetText("https://7tv.io/v3/emote-sets/global");
-                return json != null ? parseSevenTvEmoteSet(json, ThirdPartyEmote.Scope.GLOBAL) : Collections.emptyList();
+                HttpResult r = httpGetTextWithStatus("https://7tv.io/v3/emote-sets/global");
+                return r.ok ? parseSevenTvEmoteSet(r.text, ThirdPartyEmote.Scope.GLOBAL)
+                        : (r.notFound ? Collections.emptyList() : null);
             }
             case BTTV: {
-                String json = httpGetText("https://api.betterttv.net/3/cached/emotes/global");
-                return json != null ? parseBttvGlobalList(json) : Collections.emptyList();
+                HttpResult r = httpGetTextWithStatus("https://api.betterttv.net/3/cached/emotes/global");
+                return r.ok ? parseBttvGlobalList(r.text)
+                        : (r.notFound ? Collections.emptyList() : null);
             }
             case FFZ: {
-                String json = httpGetText("https://api.frankerfacez.com/v1/set/global");
-                return json != null ? parseFfzGlobalSets(json) : Collections.emptyList();
+                HttpResult r = httpGetTextWithStatus("https://api.frankerfacez.com/v1/set/global");
+                return r.ok ? parseFfzGlobalSets(r.text)
+                        : (r.notFound ? Collections.emptyList() : null);
             }
             default:
                 return Collections.emptyList();
@@ -357,18 +436,30 @@ public final class ThirdPartyEmoteStore {
     }
 
     private static List<ThirdPartyEmote> fetchSevenTvChannel(String channelId) {
-        String json = httpGetText("https://7tv.io/v3/users/twitch/" + channelId);
-        return json != null ? parseSevenTvUser(json) : Collections.emptyList();
+        HttpResult r = httpGetTextWithStatus("https://7tv.io/v3/users/twitch/" + channelId);
+        return r.ok ? parseSevenTvUser(r.text) : (r.notFound ? Collections.emptyList() : null);
     }
 
     private static List<ThirdPartyEmote> fetchBttvChannel(String channelId) {
-        String json = httpGetText("https://api.betterttv.net/3/cached/users/twitch/" + channelId);
-        return json != null ? parseBttvUser(json) : Collections.emptyList();
+        HttpResult r = httpGetTextWithStatus("https://api.betterttv.net/3/cached/users/twitch/" + channelId);
+        return r.ok ? parseBttvUser(r.text) : (r.notFound ? Collections.emptyList() : null);
     }
 
     private static List<ThirdPartyEmote> fetchFfzChannel(String channelId) {
-        String json = httpGetText("https://api.frankerfacez.com/v1/room/id/" + channelId);
-        return json != null ? parseFfzRoom(json) : Collections.emptyList();
+        HttpResult r = httpGetTextWithStatus("https://api.frankerfacez.com/v1/room/id/" + channelId);
+        return r.ok ? parseFfzRoom(r.text) : (r.notFound ? Collections.emptyList() : null);
+    }
+
+    private static final class HttpResult {
+        final boolean ok;
+        final boolean notFound;
+        final String text;
+
+        HttpResult(boolean ok, boolean notFound, String text) {
+            this.ok = ok;
+            this.notFound = notFound;
+            this.text = text;
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -481,9 +572,11 @@ public final class ThirdPartyEmoteStore {
             }
 
             // Prefer GIF for animated emotes (natively animated by Fresco GifImageDecoder & Glide).
-            String a1 = animated ? firstNonNull(gif1, webp1, hostBase + "/1x.gif") : null;
-            String a2 = animated ? firstNonNull(gif2, webp2, hostBase + "/2x.gif") : null;
-            String a3 = animated ? firstNonNull(gif3, webp3, hostBase + "/3x.gif") : null;
+            // 7TV v3 `files[]` often lists only WEBP/AVIF even though `cdn.7tv.app/.../2x.gif`
+            // serves HTTP 200 animated GIF89a; EmoteImageCache falls back to static/WEBP on 404.
+            String a1 = animated ? firstNonNull(gif1, hostBase + "/1x.gif", webp1) : null;
+            String a2 = animated ? firstNonNull(gif2, hostBase + "/2x.gif", webp2) : null;
+            String a3 = animated ? firstNonNull(gif3, hostBase + "/3x.gif", webp3) : null;
             String s1 = firstNonNull(png1, webp1, hostBase + "/1x.webp");
             String s2 = firstNonNull(png2, webp2, hostBase + "/2x.webp");
             String s3 = firstNonNull(png3, webp3, hostBase + "/3x.webp");
@@ -748,8 +841,57 @@ public final class ThirdPartyEmoteStore {
     }
 
     static String httpGetText(String urlString) {
-        byte[] bytes = httpGetBytes(urlString);
-        return bytes != null ? new String(bytes, StandardCharsets.UTF_8) : null;
+        HttpResult result = httpGetTextWithStatus(urlString);
+        return result.ok ? result.text : null;
+    }
+
+    private static HttpResult httpGetTextWithStatus(String urlString) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlString);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(FETCH_TIMEOUT_MS);
+            conn.setReadTimeout(FETCH_TIMEOUT_MS);
+            conn.setRequestProperty("Accept", "application/json, */*");
+            conn.setRequestProperty("Accept-Encoding", "gzip");
+            conn.setRequestProperty("User-Agent", "MorpheTwitchEmotes/1.0");
+            int code = conn.getResponseCode();
+            if (code == 404) {
+                return new HttpResult(false, true, null);
+            }
+            if (code < 200 || code >= 300) {
+                Log.w(ThirdPartyEmoteConfig.TAG, "HTTP " + code + " fetching " + urlString);
+                return new HttpResult(false, false, null);
+            }
+            String encoding = conn.getContentEncoding();
+            try (InputStream rawIn = conn.getInputStream();
+                 InputStream in = "gzip".equalsIgnoreCase(encoding)
+                         ? new GZIPInputStream(rawIn)
+                         : rawIn;
+                 ByteArrayOutputStream out = new ByteArrayOutputStream(16384)) {
+                byte[] buf = new byte[16384];
+                int total = 0;
+                int read;
+                while ((read = in.read(buf)) != -1) {
+                    total += read;
+                    if (total > MAX_API_BYTES) {
+                        Log.w(ThirdPartyEmoteConfig.TAG,
+                                "Response exceeded " + MAX_API_BYTES + " bytes for " + urlString);
+                        return new HttpResult(false, false, null);
+                    }
+                    out.write(buf, 0, read);
+                }
+                return new HttpResult(true, false, new String(out.toByteArray(), StandardCharsets.UTF_8));
+            }
+        } catch (IOException e) {
+            Log.w(ThirdPartyEmoteConfig.TAG, "IO error fetching " + urlString + ": " + e.getMessage());
+            return new HttpResult(false, false, null);
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
     }
 
     static byte[] httpGetBytes(String urlString) {
