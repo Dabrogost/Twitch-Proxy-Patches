@@ -224,7 +224,8 @@ public final class GqlFeedFilter {
         if (flags.hideFollowingTurbo && requestJson.contains("TurboUpsellButton")) {
             return true;
         }
-        if (flags.hideContinueWatching && (requestJson.contains("ContinueWatchingFeedVod")
+        if (flags.hideContinueWatching && (requestJson.contains("MwebFollowingTabSections")
+                || requestJson.contains("ContinueWatchingFeedVod")
                 || requestJson.contains("ResumeWatchingVideosQuery")
                 || requestJson.contains("DiscoveryFeedFollowedLiveChannels")
                 || requestJson.contains("TabletHomeRowChannelRecsQuery")
@@ -261,7 +262,8 @@ public final class GqlFeedFilter {
     }
 
     public static String filterPreloadedFeedJson(String preloadedJson, Flags flags) {
-        if (preloadedJson == null || preloadedJson.isEmpty() || (!flags.hideStories && !flags.hideRecaps)) {
+        if (preloadedJson == null || preloadedJson.isEmpty()
+                || (!flags.hideStories && !flags.hideRecaps && !flags.hideContinueWatching)) {
             return preloadedJson;
         }
         try {
@@ -278,6 +280,9 @@ public final class GqlFeedFilter {
             }
             if (flags.hideRecaps) {
                 modified |= stripRecapsData(target, "");
+            }
+            if (flags.hideContinueWatching) {
+                modified |= stripContinueWatchingData(target);
             }
             if (modified) {
                 return root.toString();
@@ -373,14 +378,7 @@ public final class GqlFeedFilter {
         }
 
         if (flags.hideContinueWatching) {
-            JSONObject currentUser = data.optJSONObject("currentUser");
-            if (currentUser != null) {
-                JSONObject viewedVideos = currentUser.optJSONObject("viewedVideos");
-                if (viewedVideos != null && viewedVideos.has("edges")) {
-                    viewedVideos.put("edges", new JSONArray());
-                    modified = true;
-                }
-            }
+            modified |= stripContinueWatchingData(data);
         }
 
         if (flags.hideOfflineChannels && "MwebFollowedOfflineChannelsQuery".equals(opName)) {
@@ -508,6 +506,25 @@ public final class GqlFeedFilter {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    private static boolean stripContinueWatchingData(JSONObject data) throws JSONException {
+        boolean modified = false;
+        modified |= clearViewedVideos(data.optJSONObject("currentUser"));
+        modified |= clearViewedVideos(data.optJSONObject("user"));
+        return modified;
+    }
+
+    private static boolean clearViewedVideos(JSONObject userObj) throws JSONException {
+        if (userObj == null) {
+            return false;
+        }
+        JSONObject viewedVideos = userObj.optJSONObject("viewedVideos");
+        if (viewedVideos != null && viewedVideos.has("edges")) {
+            viewedVideos.put("edges", new JSONArray());
+            return true;
+        }
+        return false;
     }
 
     private static boolean stripHypeTrainData(JSONObject data) throws JSONException {

@@ -297,4 +297,26 @@ public class GqlFeedFilterTest {
         assertFalse(GqlFeedFilter.isBannerAdRequest(null));
         assertFalse(GqlFeedFilter.isBannerAdRequest(""));
     }
+
+    @Test
+    public void stripsContinueWatchingFromMwebFollowingTabSectionsUserViewedVideos() throws Exception {
+        GqlFeedFilter.Flags cwOnly = new GqlFeedFilter.Flags(
+                false, false, false, true, false, false, false, false, false, false, false
+        );
+
+        String req = "{\"operationName\":\"MwebFollowingTabSections\",\"variables\":{\"sort\":\"RELEVANCE\"}}";
+        assertTrue(GqlFeedFilter.shouldInspectRequest(req, cwOnly));
+
+        String resp = "{\"data\":{\"user\":{\"id\":\"u1\","
+                + "\"followedGames\":{\"nodes\":[{\"id\":\"g1\"}]},"
+                + "\"viewedVideos\":{\"edges\":[{\"node\":{\"id\":\"v1\",\"title\":\"VOD 1\"}}]},"
+                + "\"followedLiveUsers\":{\"edges\":[{\"node\":{\"id\":\"c1\"}}]}}}}";
+        String out = GqlFeedFilter.filterResponseJson(req, resp, cwOnly);
+        assertNotNull(out);
+
+        JSONObject user = new JSONObject(out).getJSONObject("data").getJSONObject("user");
+        assertEquals(0, user.getJSONObject("viewedVideos").getJSONArray("edges").length());
+        assertEquals(1, user.getJSONObject("followedGames").getJSONArray("nodes").length());
+        assertEquals(1, user.getJSONObject("followedLiveUsers").getJSONArray("edges").length());
+    }
 }
