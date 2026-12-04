@@ -134,15 +134,21 @@ public final class MorpheGqlAppInterceptor {
                 readTimeoutMs,
                 PROXY_WRITE_TIMEOUT_MS
         );
+        ProxyConfig.ParsedProxy activeProxy = ProxyConfig.getActiveProxy();
         boolean prevProxyGql = SplitTunnelProxySelector.setProxyGqlForCurrentThread(proxyGql);
         try {
             try {
-                return OkHttpBridge.chainProceed(effectiveChain, request);
+                Object response = OkHttpBridge.chainProceed(effectiveChain, request);
+                recordProxiedResponse(activeProxy, response);
+                return response;
             } catch (IOException firstError) {
                 if (!allowRetry
                         || !ProxyConfig.isActive()
                         || OkHttpBridge.isChainCallCanceled(chain)
                         || !isRetryableProxyFailure(firstError)) {
+                    if (!OkHttpBridge.isChainCallCanceled(chain)) {
+                        ProxyConnectionStatus.recordFailure(activeProxy, firstError);
+                    }
                     throw firstError;
                 }
                 Log.w(
@@ -150,10 +156,38 @@ public final class MorpheGqlAppInterceptor {
                         "Retrying proxied request after " + firstError.getClass().getSimpleName()
                                 + (firstError.getMessage() != null ? ": " + firstError.getMessage() : "")
                 );
-                return OkHttpBridge.chainProceed(effectiveChain, request);
+                try {
+                    Object retryResponse = OkHttpBridge.chainProceed(effectiveChain, request);
+                    recordProxiedResponse(activeProxy, retryResponse);
+                    return retryResponse;
+                } catch (IOException retryError) {
+                    if (!OkHttpBridge.isChainCallCanceled(chain)) {
+                        ProxyConnectionStatus.recordFailure(activeProxy, retryError);
+                    }
+                    throw retryError;
+                }
             }
         } finally {
             SplitTunnelProxySelector.setProxyGqlForCurrentThread(prevProxyGql);
+        }
+    }
+
+    private static void recordProxiedResponse(
+            ProxyConfig.ParsedProxy activeProxy,
+            Object response
+    ) {
+        if (activeProxy == null || response == null) {
+            return;
+        }
+        int code = -1;
+        try {
+            code = OkHttpBridge.getResponseCode(response);
+        } catch (Throwable ignored) {
+        }
+        if (code == 407) {
+            ProxyConnectionStatus.recordFailureSummary(activeProxy, "HTTP 407");
+        } else {
+            ProxyConnectionStatus.recordSuccess(activeProxy);
         }
     }
 

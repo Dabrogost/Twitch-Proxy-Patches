@@ -10,6 +10,7 @@ A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provide
 ### Proxy & Theme
 - **Twitch Proxy** — Adds **Twitch Settings → Proxy**, routes Twitch playback-token, ad-edge/geo decision, and HLS playlist requests through a user-provided HTTPS, HTTP, SOCKS5/SOCKS5h, or SOCKS4/SOCKS4a proxy while keeping normal authenticated GQL, chat WebSockets, and video CDN segments direct, strips OAuth from playback-token requests, and encrypts saved credentials with Android Keystore.
 - **Fix stream options when proxied** — Hides the false "You're logged out!" prompt and unplayable logged-in-only resolutions in the stream options menu when the Twitch proxy is active.
+- **Show proxy status on player overlay** — Displays a passive proxy connection status pill on the player controls overlay using real proxied playback traffic with zero extra pings or requests.
 - **Twitch AMOLED Black** — Replaces Twitch's dark gray base and elevated surfaces (native + React Native) with pure `#000000`.
 
 ### Home & Navigation
@@ -35,7 +36,10 @@ A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provide
 - **Hide Create Clip button** — Hides the Create Clip button from live and VOD player overlays.
 - **Hide Cast button** — Hides the Cast button from live and VOD player overlays.
 - **Hide Live Share button** — Hides the Share button from the live player overlay.
-- **Hide stream extensions** — Hides Twitch stream extensions with individual toggles for extension icons, panels, and video overlays.
+- **Show proxy status on player overlay**
+- **Show badge when proxy is disabled (`show-when-disabled`, default: `true`)** — Displays a muted `Proxy Off` pill on the player overlay when the Twitch proxy is disabled in Settings.
+
+**Hide stream extensions** — Hides Twitch stream extensions with individual toggles for extension icons, panels, and video overlays.
 
 The proxy is off until configured and enabled. It supports `https://`, `http://`, `socks5://`, `socks5h://`, `socks4a://`, and `socks4://` proxies (with authentication and remote DNS for SOCKS5/SOCKS5h and SOCKS4a).
 
@@ -67,6 +71,9 @@ This repository provides patch source and `.mpp` bundles. It does not distribute
 **Twitch Proxy**
 - **Default proxy URL (`proxy-url`)** — Optional `https://`, `http://`, `socks5://`, `socks5h://`, `socks4a://`, or `socks4://` URL used to prefill the Proxy page. Leave credentials out of this build-time option; configure them on the Proxy page, where the saved password is encrypted with Android Keystore.
 - **Enable proxy by default (`enabled-by-default`)** — Starts the proxy enabled when a valid default URL is supplied. Otherwise, configure and enable it in Twitch Settings.
+
+**Show proxy status on player overlay**
+- **Show badge when proxy is disabled (`show-when-disabled`, default: `true`)** — Displays a muted `Proxy Off` pill on the player overlay when the Twitch proxy is disabled in Settings.
 
 **Hide stream extensions**
 - **Hide extension icons (`hide-icons`, default: `true`)** — Hides extension icon buttons in chat and leaderboard headers.

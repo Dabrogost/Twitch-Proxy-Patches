@@ -224,6 +224,7 @@ public final class ProxyConfig {
         }
 
         state = new ConfigState(enabled, sanitized, parsed, null);
+        ProxyConnectionStatus.syncWithConfig(getActiveProxy());
 
         evictAllConnectionPools();
     }
@@ -339,6 +340,7 @@ public final class ProxyConfig {
         }
 
         state = new ConfigState(effectiveEnabled, sanitized, parsed, notice);
+        ProxyConnectionStatus.syncWithConfig(getActiveProxy());
         if (evictPools) {
             evictAllConnectionPools();
         }

@@ -77,6 +77,14 @@ public final class UiFilterHelpers {
         return false;
     }
 
+    public static boolean isShowRnProxyStatusEnabled() {
+        return false;
+    }
+
+    public static boolean isShowProxyStatusWhenDisabledEnabled() {
+        return true;
+    }
+
     public static boolean shouldHideRnTestId(String testId) {
         return shouldHideRnTestId(
                 testId,
@@ -156,6 +164,9 @@ public final class UiFilterHelpers {
     public static void onRnViewTestId(View view, String testId) {
         if (view == null) {
             return;
+        }
+        if (isShowRnProxyStatusEnabled()) {
+            ProxyStatusOverlayBadge.onRnViewTestId(view, testId);
         }
         if (shouldHideRnTestId(testId)) {
             applyHiddenState(view);

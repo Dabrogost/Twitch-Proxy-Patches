@@ -174,13 +174,17 @@ public final class SplitTunnelProxySelector extends ProxySelector {
 
     @Override
     public void connectFailed(URI uri, SocketAddress sa, IOException ioe) {
-        if (uri != null && shouldProxyHostNow(uri.getHost()) && ProxyConfig.isActive()) {
-            Log.w(
-                    ProxyConfig.TAG,
-                    "Proxy connection failed for " + uri + " via " + sa,
-                    ioe
-            );
-            return;
+        if (uri != null && shouldProxyHostNow(uri.getHost())) {
+            ProxyConfig.ParsedProxy active = ProxyConfig.getActiveProxy();
+            if (active != null) {
+                ProxyConnectionStatus.recordFailure(active, ioe);
+                Log.w(
+                        ProxyConfig.TAG,
+                        "Proxy connection failed for " + uri + " via " + sa,
+                        ioe
+                );
+                return;
+            }
         }
         if (delegate != null) {
             delegate.connectFailed(uri, sa, ioe);
