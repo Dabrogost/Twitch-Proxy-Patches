@@ -86,18 +86,23 @@ public final class ProxyStatusOverlayBadgeTest {
     }
 
     @Test
-    public void horizontalPositionStaysCenteredWhenUnobstructedAndNudgesIntoClearGap() {
-        // Unobstructed top bar (host=1080, pill=200, left icon ends at 144, right cluster starts at 780)
+    public void positionsPillDirectlyLeftOfSettingsCogAndRespectsLeftClearance() {
+        // Settings cog starts at x=920, pill width=200, gap=18 -> pill sits at 920 - 18 - 200 = 702
         assertEquals(
-                440,
-                ProxyStatusOverlayBadge.computeHorizontalLeft(1080, 200, 144, 780, 12)
+                702,
+                ProxyStatusOverlayBadge.computeLeftOfRightAnchor(1080, 200, 144, 920, 18, 168)
         );
 
-        // Asymmetric right icon cluster (left icon ends at 120, right cluster starts at 600 -> centered 440..640 collides!)
-        // Should center cleanly inside [120, 600] -> 120 + (480 - 200) / 2 = 260
+        // Fallback when no right-side button anchor is available yet -> 1080 - 168 - 200 = 712
         assertEquals(
-                260,
-                ProxyStatusOverlayBadge.computeHorizontalLeft(1080, 200, 120, 600, 12)
+                712,
+                ProxyStatusOverlayBadge.computeLeftOfRightAnchor(1080, 200, 144, -1, 18, 168)
+        );
+
+        // Very narrow container clamps cleanly without overlapping the left back button
+        assertEquals(
+                162,
+                ProxyStatusOverlayBadge.computeLeftOfRightAnchor(400, 200, 144, 300, 18, 168)
         );
     }
 }

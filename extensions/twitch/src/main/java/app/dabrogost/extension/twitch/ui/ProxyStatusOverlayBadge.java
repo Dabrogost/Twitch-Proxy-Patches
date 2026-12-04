@@ -82,27 +82,29 @@ public final class ProxyStatusOverlayBadge {
         }
     }
 
-    static int computeHorizontalLeft(
+    static int computeLeftOfRightAnchor(
             int hostWidth,
             int pillWidth,
             int gapLeft,
-            int gapRight,
-            int minMarginPx
+            int rightAnchorLeft,
+            int gapPx,
+            int fallbackRightInsetPx
     ) {
         if (hostWidth <= 0 || pillWidth <= 0) {
             return 0;
         }
         int maxLeft = Math.max(0, hostWidth - pillWidth);
-        int centered = (hostWidth - pillWidth) / 2;
-        if (gapRight > gapLeft && (gapRight - gapLeft) >= pillWidth + (minMarginPx * 2)) {
-            if (centered < gapLeft + minMarginPx || centered + pillWidth > gapRight - minMarginPx) {
-                centered = gapLeft + (gapRight - gapLeft - pillWidth) / 2;
-            }
+        int desiredLeft = rightAnchorLeft > 0
+                ? (rightAnchorLeft - gapPx - pillWidth)
+                : (hostWidth - fallbackRightInsetPx - pillWidth);
+        int minLeft = gapLeft > 0 ? (gapLeft + gapPx) : gapPx;
+        if (desiredLeft < minLeft && minLeft <= maxLeft) {
+            desiredLeft = minLeft;
         }
-        if (centered < 0) {
+        if (desiredLeft < 0) {
             return 0;
         }
-        return Math.min(centered, maxLeft);
+        return Math.min(desiredLeft, maxLeft);
     }
 
     public static void onRnViewTestId(View view, String testId) {
@@ -185,6 +187,7 @@ public final class ProxyStatusOverlayBadge {
         private final float density;
         private final Handler mainHandler = new Handler(Looper.getMainLooper());
         private final Runnable refreshRunnable = this::applySnapshotAndBounds;
+        private final Runnable deferredBoundsRunnable = this::refreshBoundsOnly;
         private boolean installed;
 
         BadgeController(View host) {
@@ -214,8 +217,10 @@ public final class ProxyStatusOverlayBadge {
             installed = false;
             ProxyConnectionStatus.removeListener(this);
             mainHandler.removeCallbacks(refreshRunnable);
+            mainHandler.removeCallbacks(deferredBoundsRunnable);
             View host = hostRef.get();
             if (host != null) {
+                host.removeCallbacks(deferredBoundsRunnable);
                 host.removeOnLayoutChangeListener(this);
                 host.removeOnAttachStateChangeListener(this);
                 try {
@@ -250,6 +255,15 @@ public final class ProxyStatusOverlayBadge {
             host.invalidate();
         }
 
+        private void refreshBoundsOnly() {
+            View host = hostRef.get();
+            if (host != null && installed) {
+                updateBounds(host);
+                drawable.invalidateSelf();
+                host.invalidate();
+            }
+        }
+
         private void updateBounds(View host) {
             int hostW = host.getWidth();
             int hostH = host.getHeight();
@@ -268,40 +282,115 @@ public final class ProxyStatusOverlayBadge {
             int padBottom = host.getPaddingBottom();
             int contentH = hostH - padTop - padBottom;
             int topBarMaxH = dp(84);
+            int topBandLimit = contentH <= topBarMaxH ? hostH : (padTop + dp(96));
 
-            int gapLeft = host.getPaddingLeft();
-            int gapRight = hostW - host.getPaddingRight();
-            if (host instanceof ViewGroup && contentH <= topBarMaxH) {
-                ViewGroup group = (ViewGroup) host;
-                int count = group.getChildCount();
-                int halfW = hostW / 2;
-                int maxChildW = (int) (hostW * 0.78f);
-                for (int i = 0; i < count; i++) {
-                    View child = group.getChildAt(i);
-                    if (child == null || child.getVisibility() != View.VISIBLE) {
-                        continue;
-                    }
-                    int cw = child.getWidth();
-                    if (cw <= 0 || cw >= maxChildW) {
-                        continue;
-                    }
-                    int childCenterX = child.getLeft() + (cw / 2);
-                    if (childCenterX < halfW) {
-                        gapLeft = Math.max(gapLeft, child.getRight());
-                    } else {
-                        gapRight = Math.min(gapRight, child.getLeft());
-                    }
-                }
+            int[] anchorMetrics = new int[] {
+                    host.getPaddingLeft(), // [0] gapLeft (right edge of left-side icons)
+                    -1,                    // [1] rightAnchorLeft (left edge of leftmost visible right-side icon)
+                    -1,                    // [2] rightAnchorTop
+                    -1                     // [3] rightAnchorBottom
+            };
+            if (host instanceof ViewGroup) {
+                collectTopBarAnchors(
+                        (ViewGroup) host,
+                        0,
+                        0,
+                        0,
+                        hostW,
+                        topBandLimit,
+                        dp(80),
+                        anchorMetrics
+                );
             }
 
-            int left = computeHorizontalLeft(hostW, pillW, gapLeft, gapRight, dp(4));
+            int gapPx = dp(6);
+            int fallbackRightInset = host.getPaddingRight() + dp(56);
+            int left = computeLeftOfRightAnchor(
+                    hostW,
+                    pillW,
+                    anchorMetrics[0],
+                    anchorMetrics[1],
+                    gapPx,
+                    fallbackRightInset
+            );
             int top;
-            if (contentH <= topBarMaxH) {
+            if (anchorMetrics[2] >= 0 && anchorMetrics[3] > anchorMetrics[2]) {
+                int anchorCenterY = (anchorMetrics[2] + anchorMetrics[3]) / 2;
+                top = Math.max(padTop, anchorCenterY - (pillH / 2));
+            } else if (contentH <= topBarMaxH) {
                 top = padTop + Math.max(0, (contentH - pillH) / 2);
             } else {
                 top = padTop + dp(12);
             }
             drawable.setBounds(left, top, left + pillW, top + pillH);
+        }
+
+        private void collectTopBarAnchors(
+                ViewGroup parent,
+                int offsetX,
+                int offsetY,
+                int depth,
+                int hostW,
+                int topBandLimit,
+                int maxButtonW,
+                int[] out
+        ) {
+            if (depth > 5) {
+                return;
+            }
+            int halfW = hostW / 2;
+            int count = parent.getChildCount();
+            for (int i = 0; i < count; i++) {
+                View child = parent.getChildAt(i);
+                if (child == null
+                        || child.getVisibility() != View.VISIBLE
+                        || child.getAlpha() <= 0.05f) {
+                    continue;
+                }
+                int cw = child.getWidth();
+                int ch = child.getHeight();
+                if (cw <= 0 || ch <= 0) {
+                    continue;
+                }
+                int relLeft = offsetX + child.getLeft();
+                int relTop = offsetY + child.getTop();
+                int relRight = relLeft + cw;
+                int relBottom = relTop + ch;
+                if (relTop >= topBandLimit) {
+                    continue;
+                }
+
+                boolean isLeafOrButton = !(child instanceof ViewGroup)
+                        || ((ViewGroup) child).getChildCount() == 0
+                        || (child.isClickable() && cw <= maxButtonW);
+
+                if (isLeafOrButton) {
+                    if (cw >= (int) (hostW * 0.78f)) {
+                        continue;
+                    }
+                    int centerX = relLeft + (cw / 2);
+                    if (centerX < halfW) {
+                        out[0] = Math.max(out[0], relRight);
+                    } else {
+                        if (out[1] < 0 || relLeft < out[1]) {
+                            out[1] = relLeft;
+                            out[2] = relTop;
+                            out[3] = relBottom;
+                        }
+                    }
+                } else {
+                    collectTopBarAnchors(
+                            (ViewGroup) child,
+                            relLeft,
+                            relTop,
+                            depth + 1,
+                            hostW,
+                            topBandLimit,
+                            maxButtonW,
+                            out
+                    );
+                }
+            }
         }
 
         private int dp(float dp) {
@@ -330,6 +419,8 @@ public final class ProxyStatusOverlayBadge {
             }
             updateBounds(v);
             drawable.invalidateSelf();
+            v.removeCallbacks(deferredBoundsRunnable);
+            v.post(deferredBoundsRunnable);
         }
 
         @Override
