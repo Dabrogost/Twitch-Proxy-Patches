@@ -63,11 +63,24 @@ public final class EmoteMessageRewriter {
                     }
                 } else if (line.contains(" PRIVMSG ") || line.contains(" USERNOTICE ")) {
                     String roomId = extractIrcTag(line, "room-id");
+                    String sourceRoomId = extractIrcTag(line, "source-room-id");
                     if (roomId != null && !roomId.isEmpty()) {
                         ThirdPartyEmoteStore.prefetchChannelAsync(roomId);
                     }
+                    if (sourceRoomId != null && !sourceRoomId.isEmpty() && !sourceRoomId.equals(roomId)) {
+                        ThirdPartyEmoteStore.prefetchChannelAsync(sourceRoomId);
+                    }
                     Map<String, ThirdPartyEmote> emoteMap =
                             ThirdPartyEmoteStore.getChannelEmoteMap(roomId, cfg);
+                    if (sourceRoomId != null && !sourceRoomId.isEmpty() && !sourceRoomId.equals(roomId)) {
+                        Map<String, ThirdPartyEmote> sourceMap =
+                                ThirdPartyEmoteStore.getChannelEmoteMap(sourceRoomId, cfg);
+                        if (!sourceMap.isEmpty()) {
+                            LinkedHashMap<String, ThirdPartyEmote> combined = new LinkedHashMap<>(sourceMap);
+                            combined.putAll(emoteMap);
+                            emoteMap = combined;
+                        }
+                    }
                     if (!emoteMap.isEmpty()) {
                         rewritten = rewriteSingleIrcLine(line, emoteMap, cfg.zeroWidth);
                     }
@@ -298,7 +311,16 @@ public final class EmoteMessageRewriter {
     }
 
     private static boolean isWhitespaceCp(int cp) {
-        return cp == ' ' || cp == '\t' || cp == '\r' || cp == '\n';
+        return cp == ' '
+                || cp == '\t'
+                || cp == '\r'
+                || cp == '\n'
+                || cp == 0x034F   // Combining Grapheme Joiner (Chatterino/7TV duplicate-message bypass)
+                || cp == 0x200B   // Zero-Width Space
+                || cp == 0x200C   // Zero-Width Non-Joiner
+                || cp == 0x200D   // Zero-Width Joiner
+                || cp == 0xFEFF   // BOM / Zero-Width No-Break Space
+                || cp == 0xE0000; // Tag Space (7TV/Chatterino duplicate-message bypass)
     }
 
     private static List<EmoteSpan> parseExistingEmotesTag(String emotesTag) {
@@ -408,7 +430,9 @@ public final class EmoteMessageRewriter {
                 && (requestJson.contains("ChatEmoteSets") || requestJson.contains("UserEmotes"))) {
             return true;
         }
-        if (requestJson.contains("ChatHistory") || requestJson.contains("recentChatMessages")) {
+        if (requestJson.contains("ChatHistory")
+                || requestJson.contains("recentChatMessages")
+                || requestJson.contains("TheatrePortalPreload")) {
             return true;
         }
         if (cfg.preview && (requestJson.contains("EmoteCard")
@@ -840,13 +864,18 @@ public final class EmoteMessageRewriter {
         List<JSONObject> local = new ArrayList<>();
 
         while (i < len) {
-            if (Character.isWhitespace(text.charAt(i))) {
-                i++;
+            int cp = text.codePointAt(i);
+            if (isWhitespaceCp(cp)) {
+                i += Character.charCount(cp);
                 continue;
             }
             int wordStart = i;
-            while (i < len && !Character.isWhitespace(text.charAt(i))) {
-                i++;
+            while (i < len) {
+                int wcp = text.codePointAt(i);
+                if (isWhitespaceCp(wcp)) {
+                    break;
+                }
+                i += Character.charCount(wcp);
             }
             String word = text.substring(wordStart, i);
             ThirdPartyEmote emote = emoteMap.get(word);

@@ -15,6 +15,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 
 private const val GQL_EXT_PKG = "Lapp/dabrogost/extension/twitch/gql/"
+private const val WEBSOCKET_MODULE_TYPE = "Lcom/facebook/react/modules/websocket/WebSocketModule;"
 
 internal fun BytecodePatchContext.enableGqlFilterFlag(getterName: String) {
     val configClass = mutableClassDefBy("${GQL_EXT_PKG}GqlFeedFilterConfig;")
@@ -39,6 +40,7 @@ internal val twitchGqlFilterBasePatch = bytecodePatch {
         patchGqlFilterInterceptor(s)
         installGqlFilterOnOkHttp(s)
         hookRnFeedPreloadHolder()
+        hookRnWebSocketTextMessage()
     }
 }
 
@@ -426,6 +428,46 @@ private fun BytecodePatchContext.hookRnFeedPreloadHolder() {
         """
         invoke-static/range {v$awaitReg .. v$awaitReg}, ${GQL_EXT_PKG}GqlFeedFilter;->filterPreloadedFeedJson(Ljava/lang/String;)Ljava/lang/String;
         move-result-object v$awaitReg
+        """.trimIndent(),
+    )
+}
+
+private fun BytecodePatchContext.hookRnWebSocketTextMessage() {
+    val wsListenerClass = findSingleClass("React Native WebSocket text message listener") { cls ->
+        cls.methods.any { m ->
+            !AccessFlags.STATIC.isSet(m.accessFlags) &&
+                m.returnType == "V" &&
+                m.parameters.size == 2 &&
+                m.parameters[1].type == "Ljava/lang/String;" &&
+                m.constStrings().let { strs ->
+                    "websocketMessage" in strs && "text" in strs && "data" in strs
+                } &&
+                m.implementation?.instructions?.any { ins ->
+                    ins.methodRef()?.let {
+                        it.definingClass == WEBSOCKET_MODULE_TYPE &&
+                            (it.name == "sendEvent" || it.name == "access\$sendEvent")
+                    } == true
+                } == true
+        }
+    }
+    val onTextMessage = wsListenerClass.methods.first { m ->
+        !AccessFlags.STATIC.isSet(m.accessFlags) &&
+            m.returnType == "V" &&
+            m.parameters.size == 2 &&
+            m.parameters[1].type == "Ljava/lang/String;" &&
+            m.constStrings().let { strs ->
+                "websocketMessage" in strs && "text" in strs && "data" in strs
+            }
+    }
+    onTextMessage.addInstructions(
+        0,
+        """
+        invoke-static {p2}, ${GQL_EXT_PKG}MorpheGqlFilterHooks;->onWebSocketTextMessage(Ljava/lang/String;)Ljava/lang/String;
+        move-result-object p2
+        if-nez p2, :allow_ws_msg
+        return-void
+        :allow_ws_msg
+        nop
         """.trimIndent(),
     )
 }

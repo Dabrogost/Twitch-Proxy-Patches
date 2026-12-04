@@ -206,4 +206,29 @@ public class ThirdPartyEmotesTest {
         assertEquals(h, decoded.height);
         assertEquals(0xFF00FF00, decoded.frames.get(0).argb[4 * w + 4]);
     }
+
+    @Test
+    public void matchesEmotesAdjacentToInvisibleDuplicateBypassChars() {
+        ThirdPartyEmote peepo = new ThirdPartyEmote(
+                ThirdPartyEmote.Provider.SEVENTV,
+                ThirdPartyEmote.Scope.CHANNEL,
+                "60ae958e",
+                "peepoGiggles",
+                true,
+                false,
+                "Author",
+                64,
+                64,
+                null, null, null, null, null, null
+        );
+        Map<String, ThirdPartyEmote> map = Collections.singletonMap("peepoGiggles", peepo);
+
+        // Chatterino/7TV invisible characters (U+034F and U+E0000) directly after emote
+        String tagSpace = new String(Character.toChars(0xE0000));
+        String line = "@emotes=;room-id=123 :user!user@user.tmi.twitch.tv PRIVMSG #chan :peepoGiggles\u034f " + "peepoGiggles" + tagSpace;
+        String rewritten = EmoteMessageRewriter.rewriteSingleIrcLine(line, map, true);
+
+        // "peepoGiggles" is 0-11, U+034F is cp 12, space is cp 13, second "peepoGiggles" is 14-25
+        assertTrue(rewritten.contains("emotes=m3p_7tv_60ae958e:0-11,14-25;"));
+    }
 }

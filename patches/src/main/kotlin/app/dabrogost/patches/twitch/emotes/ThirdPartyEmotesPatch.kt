@@ -2,9 +2,6 @@ package app.dabrogost.patches.twitch.emotes
 
 import app.dabrogost.patches.shared.Constants.TWITCH_COMPATIBILITY
 import app.dabrogost.patches.twitch.common.addHelperMethod
-import app.dabrogost.patches.twitch.common.constStrings
-import app.dabrogost.patches.twitch.common.findSingleClass
-import app.dabrogost.patches.twitch.common.methodRef
 import app.dabrogost.patches.twitch.common.ref
 import app.dabrogost.patches.twitch.common.replaceMethodBody
 import app.dabrogost.patches.twitch.common.twitchGqlFilterBasePatch
@@ -16,12 +13,10 @@ import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import com.android.tools.smali.dexlib2.AccessFlags
-import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 
 private const val EMOTES_EXT_PKG = "Lapp/dabrogost/extension/twitch/emotes/"
-private const val WEBSOCKET_MODULE_TYPE = "Lcom/facebook/react/modules/websocket/WebSocketModule;"
 
 @Suppress("unused")
 val thirdPartyEmotesPatch = bytecodePatch(
@@ -54,58 +49,15 @@ val thirdPartyEmotesPatch = bytecodePatch(
             "invoke-static/range {p0 .. p0}, ${EMOTES_EXT_PKG}ThirdPartyEmoteConfig;->init(Landroid/content/Context;)V",
         )
 
-        // 3. Transform incoming React Native IRC WebSocket frames (PRIVMSG / USERNOTICE / ROOMSTATE).
-        hookWebSocketForThirdPartyEmotes()
+        // 3. Incoming React Native IRC WebSocket frames (PRIVMSG / USERNOTICE / ROOMSTATE) are
+        //    transformed via the unified hook in twitchGqlFilterBasePatch
+        //    (MorpheGqlFilterHooks.onWebSocketTextMessage).
 
         // 4. Retarget ThirdPartyEmotesSettingsPageFragment superclass to Twitch's bundled androidx Fragment
         //    and add a "Third-Party Emotes" entry in Twitch Settings right alongside Proxy.
         patchSettingsPageFragmentSuperclass(s)
         installThirdPartyEmotesSettingsRow(s)
     }
-}
-
-private fun BytecodePatchContext.hookWebSocketForThirdPartyEmotes() {
-    val wsListenerClass = findSingleClass("React Native WebSocket text message listener") { cls ->
-        cls.methods.any { m ->
-            !AccessFlags.STATIC.isSet(m.accessFlags) &&
-                m.returnType == "V" &&
-                m.parameters.size == 2 &&
-                m.parameters[1].type == "Ljava/lang/String;" &&
-                m.constStrings().let { strs ->
-                    "websocketMessage" in strs && "text" in strs && "data" in strs
-                } &&
-                m.implementation?.instructions?.any { ins ->
-                    ins.methodRef()?.let {
-                        it.definingClass == WEBSOCKET_MODULE_TYPE &&
-                            (it.name == "sendEvent" || it.name == "access\$sendEvent")
-                    } == true
-                } == true
-        }
-    }
-    val onTextMessage = wsListenerClass.methods.first { m ->
-        !AccessFlags.STATIC.isSet(m.accessFlags) &&
-            m.returnType == "V" &&
-            m.parameters.size == 2 &&
-            m.parameters[1].type == "Ljava/lang/String;" &&
-            m.constStrings().let { strs ->
-                "websocketMessage" in strs && "text" in strs && "data" in strs
-            }
-    }
-    val createMapIdx = onTextMessage.instructions.indexOfFirst { ins ->
-        ins.methodRef()?.let {
-            it.definingClass == "Lcom/facebook/react/bridge/Arguments;" && it.name == "createMap"
-        } == true
-    }
-    if (createMapIdx < 0) {
-        throw PatchException("Arguments.createMap() not found in ${wsListenerClass.type}->${onTextMessage.name}")
-    }
-    onTextMessage.addInstructions(
-        createMapIdx,
-        """
-        invoke-static {p2}, ${EMOTES_EXT_PKG}ThirdPartyEmotesHooks;->transformWebSocketMessage(Ljava/lang/String;)Ljava/lang/String;
-        move-result-object p2
-        """.trimIndent(),
-    )
 }
 
 private fun BytecodePatchContext.patchSettingsPageFragmentSuperclass(s: OkHttpSymbols) {
