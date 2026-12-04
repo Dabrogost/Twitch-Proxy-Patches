@@ -357,6 +357,47 @@ public class ProxyConfigAndRoutingTest {
         assertFalse(MorpheGqlAppInterceptor.isRetryableProxyFailure(certFail));
     }
 
+    @SuppressWarnings("unused")
+    private static class FakeAndroidxFragmentBase {
+    }
+
+    private static final class FakeProxyPageFragment extends FakeAndroidxFragmentBase {
+    }
+
+    @SuppressWarnings("unused")
+    private static final class FakeNavigator {
+        boolean wrongBoolMethod(android.os.Bundle b, FakeAndroidxFragmentBase f, android.app.Activity a, String tag) {
+            return false;
+        }
+
+        void pushDestination(android.os.Bundle b, FakeAndroidxFragmentBase f, android.app.Activity a, String tag) {
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static final class FakeRouter {
+        private final FakeNavigator nav = new FakeNavigator();
+    }
+
+    @SuppressWarnings("unused")
+    private static final class FakeSettingsFragment {
+        private final FakeRouter router = new FakeRouter();
+    }
+
+    @Test
+    public void discoversSettingsNavigatorAndVoidDestinationMethodDynamically() {
+        FakeSettingsFragment hostFragment = new FakeSettingsFragment();
+        Object navigator = ProxySettingsPage.findNavigator(hostFragment, FakeProxyPageFragment.class);
+        assertNotNull(navigator);
+        assertTrue(navigator instanceof FakeNavigator);
+
+        java.lang.reflect.Method destination =
+                ProxySettingsPage.findDestinationMethod(navigator.getClass(), FakeProxyPageFragment.class);
+        assertNotNull(destination);
+        assertEquals("pushDestination", destination.getName());
+        assertEquals(Void.TYPE, destination.getReturnType());
+    }
+
     private static String repeat(char c, int count) {
         StringBuilder sb = new StringBuilder(count);
         for (int i = 0; i < count; i++) {

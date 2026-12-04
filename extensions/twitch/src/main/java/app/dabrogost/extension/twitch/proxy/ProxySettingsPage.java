@@ -449,27 +449,16 @@ public final class ProxySettingsPage {
     private static void open(Object twitchCallback) {
         Host host = findHost(twitchCallback);
         try {
-            Method routerGetter = findNoArgMethod(host.fragment.getClass(), "L");
-            Object router = routerGetter.invoke(host.fragment);
-            Object navigator = null;
-            for (Class<?> type = router.getClass(); type != null && navigator == null;
-                    type = type.getSuperclass()) {
-                for (Field field : type.getDeclaredFields()) {
-                    field.setAccessible(true);
-                    Object value = field.get(router);
-                    if (value != null && findDestinationMethod(value.getClass()) != null) {
-                        navigator = value;
-                        break;
-                    }
-                }
-            }
-            if (navigator == null) throw new IllegalStateException("Twitch settings navigator not found");
-
             ClassLoader loader = twitchCallback.getClass().getClassLoader();
             Class<?> fragmentClass = Class.forName(
                     "app.dabrogost.extension.twitch.proxy.ProxySettingsPageFragment", true, loader);
+            Object navigator = findNavigator(host.fragment, fragmentClass);
+            if (navigator == null) {
+                throw new IllegalStateException("Twitch settings navigator not found");
+            }
+
             Object pageFragment = fragmentClass.getConstructor().newInstance();
-            Method destination = findDestinationMethod(navigator.getClass());
+            Method destination = findDestinationMethod(navigator.getClass(), fragmentClass);
             destination.setAccessible(true);
             destination.invoke(navigator, (Bundle) null, pageFragment, host.activity, "Proxy");
         } catch (Throwable e) {
@@ -482,31 +471,85 @@ public final class ProxySettingsPage {
         }
     }
 
-    private static Method findDestinationMethod(Class<?> type) {
-        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-            for (Method method : current.getDeclaredMethods()) {
-                Class<?>[] p = method.getParameterTypes();
-                if (p.length == 4 && p[0] == Bundle.class
-                        && p[1].getName().equals("androidx.fragment.app.m")
-                        && Activity.class.isAssignableFrom(p[2]) && p[3] == String.class) {
-                    return method;
+    static Object findNavigator(Object hostFragment, Class<?> fragmentClass) {
+        if (hostFragment == null) {
+            return null;
+        }
+        // Check direct fields of the settings fragment first (depth 1) and their fields (depth 2,
+        // e.g. MainSettingsFragmentV2.router -> router.navigator), avoiding hardcoded obfuscated names.
+        for (Class<?> type = hostFragment.getClass(); type != null; type = type.getSuperclass()) {
+            String pkg = type.getName();
+            if (pkg.startsWith("java.") || pkg.startsWith("android.") || pkg.startsWith("androidx.")) {
+                break;
+            }
+            for (Field field : type.getDeclaredFields()) {
+                if (field.getType().isPrimitive()) {
+                    continue;
+                }
+                Object value;
+                try {
+                    field.setAccessible(true);
+                    value = field.get(hostFragment);
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    continue;
+                }
+                if (value == null) {
+                    continue;
+                }
+                if (findDestinationMethod(value.getClass(), fragmentClass) != null) {
+                    return value;
+                }
+                Object nested = findNavigatorInFields(value, fragmentClass);
+                if (nested != null) {
+                    return nested;
                 }
             }
         }
         return null;
     }
 
-    private static Method findNoArgMethod(Class<?> type, String name) throws NoSuchMethodException {
-        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
-            try {
-                Method method = current.getDeclaredMethod(name);
-                method.setAccessible(true);
-                return method;
-            } catch (NoSuchMethodException ignored) {
-                // Continue searching the obfuscated fragment hierarchy.
+    private static Object findNavigatorInFields(Object container, Class<?> fragmentClass) {
+        for (Class<?> type = container.getClass(); type != null; type = type.getSuperclass()) {
+            String pkg = type.getName();
+            if (pkg.startsWith("java.") || pkg.startsWith("android.") || pkg.startsWith("androidx.")) {
+                break;
+            }
+            for (Field field : type.getDeclaredFields()) {
+                if (field.getType().isPrimitive()) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(container);
+                    if (value != null && findDestinationMethod(value.getClass(), fragmentClass) != null) {
+                        return value;
+                    }
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    // Continue scanning remaining fields.
+                }
             }
         }
-        throw new NoSuchMethodException(name);
+        return null;
+    }
+
+    static Method findDestinationMethod(Class<?> type, Class<?> fragmentClass) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            for (Method method : current.getDeclaredMethods()) {
+                if (method.getReturnType() != Void.TYPE) {
+                    continue;
+                }
+                Class<?>[] p = method.getParameterTypes();
+                if (p.length == 4
+                        && p[0] == Bundle.class
+                        && p[1] != Object.class
+                        && p[1].isAssignableFrom(fragmentClass)
+                        && Activity.class.isAssignableFrom(p[2])
+                        && p[3] == String.class) {
+                    return method;
+                }
+            }
+        }
+        return null;
     }
 
     private static Host findHost(Object callback) {
