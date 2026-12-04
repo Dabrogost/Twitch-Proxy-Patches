@@ -12,7 +12,7 @@ A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provide
 - **Twitch AMOLED Black** — Replaces Twitch's dark gray base and elevated surfaces (native + React Native) with pure `#000000`.
 
 ### Home & Navigation
-- **Hide banners** — Hides banner and in-feed display ads on Home, Browse, and streams.
+- **Hide banners** — Hides non-video banner elements from feeds and streams.
 - **Hide Stories** — Hides the Stories shelf on Home/Following and disables Stories avatar rings.
 - **Hide Recaps** — Hides the Recaps section from the Home screen.
 - **Hide Go Ad-Free popup** — Prevents Twitch's Go Ad-Free / Turbo startup upsell dialog from appearing.
@@ -21,6 +21,7 @@ A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provide
 - **Hide Offline Channels** — Hides Offline Channels from the Following feed and Following drawer.
 
 ### Appearance & Cleanup
+- **Third-party emotes** — Adds 7TV, BetterTTV (BTTV), and FrankerFaceZ (FFZ) emotes in chat with animated GIF playback, zero-width overlay compositing, Emote Picker tabs, `:emote` autocomplete, native Emote Card tap-to-preview, memory/disk image caching, and **Twitch Settings → Third-Party Emotes** controls.
 - **Hide Subscribe / Gift Sub / Bits controls above chat** — Hides Subscribe, Gift a Sub, Upgrade Sub, and Bits buttons above chat while keeping Follow and Notification controls.
 - **Hide Bits button** — Hides the Bits / Cheer button from portrait and landscape chat input bars.
 - **Hide gift leaderboard** — Hides the Gift Subs and Bits leaderboard above chat.

@@ -8,7 +8,7 @@ import app.morphe.patcher.patch.bytecodePatch
 @Suppress("unused")
 val hideBannersPatch = bytecodePatch(
     name = "Hide banners",
-    description = "Hides banner and in-feed display ads on Home, Browse, and streams.",
+    description = "Hides non-video banner elements from feeds and streams.",
     default = true,
 ) {
     compatibleWith(TWITCH_COMPATIBILITY)

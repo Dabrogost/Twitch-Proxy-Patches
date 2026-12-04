@@ -74,6 +74,35 @@ public final class MorpheGqlFilterBridge {
         return rawBuildEmpty204Response(request, emptyBody);
     }
 
+    public static Object buildSyntheticResponse(
+            Object request,
+            byte[] bytes,
+            String contentType,
+            int statusCode,
+            String statusMessage
+    ) {
+        Object mediaType = null;
+        if (contentType != null && !contentType.isEmpty()) {
+            int slash = contentType.indexOf('/');
+            if (slash > 0 && slash + 1 < contentType.length()) {
+                String type = contentType.substring(0, slash).trim();
+                String subtype = contentType.substring(slash + 1).trim();
+                int semi = subtype.indexOf(';');
+                if (semi > 0) {
+                    subtype = subtype.substring(0, semi).trim();
+                }
+                mediaType = rawCreateMediaType(type + "/" + subtype, type, subtype);
+            }
+        }
+        Object body = rawCreateResponseBody(bytes != null ? bytes : new byte[0], mediaType);
+        return rawBuildSyntheticResponse(
+                request,
+                body,
+                statusCode,
+                statusMessage != null ? statusMessage : "OK"
+        );
+    }
+
     // -------------------------------------------------------------------------
     // Patch-time bytecode-replaced primitives
     // -------------------------------------------------------------------------
@@ -159,6 +188,19 @@ public final class MorpheGqlFilterBridge {
     }
 
     private static Object rawBuildEmpty204Response(Object request, Object emptyBody) {
+        throw new UnsupportedOperationException("Not patched");
+    }
+
+    private static Object rawCreateMediaType(String full, String type, String subtype) {
+        throw new UnsupportedOperationException("Not patched");
+    }
+
+    private static Object rawBuildSyntheticResponse(
+            Object request,
+            Object body,
+            int code,
+            String message
+    ) {
         throw new UnsupportedOperationException("Not patched");
     }
 }

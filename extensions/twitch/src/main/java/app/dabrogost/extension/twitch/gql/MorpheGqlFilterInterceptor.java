@@ -2,6 +2,10 @@ package app.dabrogost.extension.twitch.gql;
 
 import android.util.Log;
 
+import app.dabrogost.extension.twitch.emotes.EmoteImageCache;
+import app.dabrogost.extension.twitch.emotes.ThirdPartyEmoteConfig;
+import app.dabrogost.extension.twitch.emotes.ThirdPartyEmotesHooks;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -21,13 +25,23 @@ public final class MorpheGqlFilterInterceptor {
 
     public Object interceptImpl(Object chain) throws IOException {
         Object originalRequest = MorpheGqlFilterBridge.chainRequest(chain);
-        if (!GqlFeedFilterConfig.isAnyFilterEnabled()) {
+        boolean gqlFiltersActive = GqlFeedFilterConfig.isAnyFilterEnabled();
+        boolean thirdPartyEmotesPatched = ThirdPartyEmoteConfig.isPatchEnabled();
+        if (!gqlFiltersActive && !thirdPartyEmotesPatched) {
             return MorpheGqlFilterBridge.chainProceed(chain, originalRequest);
         }
 
-        if (GqlFeedFilterConfig.isHideBannersEnabled()) {
+        String url = null;
+        if (GqlFeedFilterConfig.isHideBannersEnabled() || thirdPartyEmotesPatched) {
             try {
-                String url = MorpheGqlFilterBridge.getRequestUrl(originalRequest);
+                url = MorpheGqlFilterBridge.getRequestUrl(originalRequest);
+            } catch (Throwable t) {
+                Log.w(GqlFeedFilterConfig.TAG, "Failed reading request URL; failing open", t);
+            }
+        }
+
+        if (GqlFeedFilterConfig.isHideBannersEnabled() && url != null) {
+            try {
                 if (GqlFeedFilter.isBannerAdRequest(url)) {
                     return MorpheGqlFilterBridge.buildEmpty204Response(originalRequest);
                 }
@@ -36,15 +50,56 @@ public final class MorpheGqlFilterInterceptor {
             }
         }
 
+        if (thirdPartyEmotesPatched && url != null) {
+            try {
+                EmoteImageCache.CachedImage syntheticImg =
+                        ThirdPartyEmotesHooks.tryLoadSyntheticEmoteImage(url);
+                if (syntheticImg != null) {
+                    return MorpheGqlFilterBridge.buildSyntheticResponse(
+                            originalRequest,
+                            syntheticImg.bytes,
+                            syntheticImg.contentType,
+                            200,
+                            "OK"
+                    );
+                }
+            } catch (Throwable t) {
+                Log.w(GqlFeedFilterConfig.TAG, "Failed serving synthetic emote image; failing open", t);
+            }
+        }
+
         String requestJson = null;
+        boolean inspectFeedFilter = false;
+        boolean inspectThirdPartyEmotes = false;
         try {
             String method = MorpheGqlFilterBridge.getRequestMethod(originalRequest);
-            String url = MorpheGqlFilterBridge.getRequestUrl(originalRequest);
+            if (url == null) {
+                url = MorpheGqlFilterBridge.getRequestUrl(originalRequest);
+            }
             if (GqlFeedFilter.isTargetGqlRequest(method, url)) {
                 byte[] reqBytes = MorpheGqlFilterBridge.readRequestBodyBytes(originalRequest);
                 if (reqBytes != null && reqBytes.length > 0) {
                     String candidate = new String(reqBytes, StandardCharsets.UTF_8);
-                    if (GqlFeedFilter.shouldInspectRequest(candidate)) {
+                    // Short-circuit standalone EmoteCard tap-to-preview queries for synthetic 3P emotes
+                    if (thirdPartyEmotesPatched) {
+                        String syntheticCardJson =
+                                ThirdPartyEmotesHooks.trySynthesizeEmoteCardResponse(candidate);
+                        if (syntheticCardJson != null) {
+                            return MorpheGqlFilterBridge.buildSyntheticResponse(
+                                    originalRequest,
+                                    syntheticCardJson.getBytes(StandardCharsets.UTF_8),
+                                    "application/json",
+                                    200,
+                                    "OK"
+                            );
+                        }
+                        inspectThirdPartyEmotes =
+                                ThirdPartyEmotesHooks.shouldInspectGqlRequest(candidate);
+                    }
+                    if (gqlFiltersActive) {
+                        inspectFeedFilter = GqlFeedFilter.shouldInspectRequest(candidate);
+                    }
+                    if (inspectFeedFilter || inspectThirdPartyEmotes) {
                         requestJson = candidate;
                     }
                 }
@@ -81,9 +136,18 @@ public final class MorpheGqlFilterInterceptor {
             byte[] outBytes = respBytes;
             if (respBytes.length > 0) {
                 String respText = new String(respBytes, StandardCharsets.UTF_8);
-                String filtered = GqlFeedFilter.filterResponseJson(requestJson, respText);
-                if (filtered != null) {
-                    outBytes = filtered.getBytes(StandardCharsets.UTF_8);
+                if (inspectFeedFilter) {
+                    String filtered = GqlFeedFilter.filterResponseJson(requestJson, respText);
+                    if (filtered != null) {
+                        respText = filtered;
+                        outBytes = respText.getBytes(StandardCharsets.UTF_8);
+                    }
+                }
+                if (inspectThirdPartyEmotes) {
+                    String withEmotes = ThirdPartyEmotesHooks.rewriteGqlResponse(requestJson, respText);
+                    if (withEmotes != null) {
+                        outBytes = withEmotes.getBytes(StandardCharsets.UTF_8);
+                    }
                 }
             }
             return MorpheGqlFilterBridge.rebuildResponseWithBody(response, outBytes, contentType);

@@ -79,6 +79,7 @@ val hideHypeTrainPatch = bytecodePatch(
             if-eqz v0, :allow_ws_msg
             return-void
             :allow_ws_msg
+            nop
             """.trimIndent(),
         )
 

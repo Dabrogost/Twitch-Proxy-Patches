@@ -110,6 +110,7 @@ internal data class OkHttpSymbols(
     val byteArrayRequestBodyCtor: Method,
     val byteArrayRequestBodyArgOrder: List<ByteArrayBodyArg>,
     val mediaTypeType: String,
+    val mediaTypeCtor: Method,
     val bufferedSinkType: String,
     val okioBufferType: String,
     val okioBufferInitOwner: String,
@@ -356,6 +357,15 @@ internal object OkHttpResolver {
                 it.returnType != "Ljava/lang/Object;"
         } ?: throw PatchException("RequestBody.contentType() not found on $requestBodyType")
         val mediaTypeType = requestBodyContentTypeMethod.returnType
+        val mediaTypeDef = context.classDefBy(mediaTypeType)
+        val mediaTypeCtor = mediaTypeDef.methods.firstOrNull {
+            AccessFlags.CONSTRUCTOR.isSet(it.accessFlags) &&
+                it.parameters.size == 4 &&
+                it.parameters[0].type == "Ljava/lang/String;" &&
+                it.parameters[1].type == "Ljava/lang/String;" &&
+                it.parameters[2].type == "Ljava/lang/String;" &&
+                it.parameters[3].type == "[Ljava/lang/String;"
+        } ?: throw PatchException("MediaType.<init>(String, String, String, String[]) not found on $mediaTypeType")
 
         val byteArrayBodyInfo = findByteArrayRequestBody(
             context,
@@ -572,6 +582,7 @@ internal object OkHttpResolver {
             byteArrayRequestBodyCtor = byteArrayRequestBodyCtor,
             byteArrayRequestBodyArgOrder = byteArrayRequestBodyArgOrder,
             mediaTypeType = mediaTypeType,
+            mediaTypeCtor = mediaTypeCtor,
             bufferedSinkType = bufferedSinkType,
             okioBufferType = okioBufferType,
             okioBufferInitOwner = okioBufferInitOwner,
