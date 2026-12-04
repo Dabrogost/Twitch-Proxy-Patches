@@ -9,6 +9,7 @@ A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provide
 
 ### Proxy & Theme
 - **Twitch Proxy** — Adds **Twitch Settings → Proxy**, routes Twitch playback-token, ad-edge/geo decision, and HLS playlist requests through a user-provided HTTPS, HTTP, SOCKS5/SOCKS5h, or SOCKS4/SOCKS4a proxy while keeping normal authenticated GQL, chat WebSockets, and video CDN segments direct, strips OAuth from playback-token requests, and encrypts saved credentials with Android Keystore.
+- **Fix stream options when proxied** — Hides the false "You're logged out!" prompt and unplayable logged-in-only resolutions in the stream options menu when the Twitch proxy is active.
 - **Twitch AMOLED Black** — Replaces Twitch's dark gray base and elevated surfaces (native + React Native) with pure `#000000`.
 
 ### Home & Navigation
