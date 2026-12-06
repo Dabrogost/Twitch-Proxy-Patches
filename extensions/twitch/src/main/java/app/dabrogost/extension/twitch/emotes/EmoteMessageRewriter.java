@@ -518,34 +518,50 @@ public final class EmoteMessageRewriter {
             String spec = emoteId.substring(ThirdPartyEmote.ZERO_WIDTH_PREFIX.length());
             String[] parts = spec.split("~");
             StringBuilder tokSb = new StringBuilder();
-            StringBuilder providers = new StringBuilder();
+            List<String> providerOrder = new ArrayList<>();
             for (int i = 0; i < parts.length; i++) {
                 String part = parts[i];
                 if (part.startsWith("tw_")) {
                     if (tokSb.length() > 0) tokSb.append(" + ");
                     tokSb.append("Twitch");
+                    if (!providerOrder.contains("Twitch")) {
+                        providerOrder.add("Twitch");
+                    }
                 } else {
                     ThirdPartyEmote e = ThirdPartyEmoteStore.getBySyntheticId(part);
                     if (tokSb.length() > 0) tokSb.append(" + ");
                     tokSb.append(e != null ? e.code : part);
                     if (e != null) {
-                        if (providers.length() > 0) providers.append(" + ");
-                        providers.append(e.displayOwnerTitle());
+                        if (!providerOrder.contains(e.provider.displayName)) {
+                            providerOrder.add(e.provider.displayName);
+                        }
                         setId = "m3p_" + e.provider.prefix + "_" + e.scope.name().toLowerCase();
                     }
                 }
             }
             if (tokSb.length() > 0) token = tokSb.toString();
-            if (providers.length() > 0) ownerDisplayName = providers.toString();
+            if (!providerOrder.isEmpty()) {
+                StringBuilder provSb = new StringBuilder();
+                for (int i = 0; i < providerOrder.size(); i++) {
+                    if (i > 0) provSb.append(" + ");
+                    provSb.append(providerOrder.get(i));
+                }
+                ownerDisplayName = EmoteCardLabelOverlay.formatCompositeEmoteSubtitle(provSb.toString());
+            } else {
+                ownerDisplayName = EmoteCardLabelOverlay.formatCompositeEmoteSubtitle(null);
+            }
         } else {
             ThirdPartyEmote emote = ThirdPartyEmoteStore.getBySyntheticId(emoteId);
             if (emote != null) {
                 token = emote.code;
-                ownerDisplayName = emote.displayOwnerTitle();
+                ownerDisplayName = EmoteCardLabelOverlay.formatSingleEmoteSubtitle(emote);
                 ownerLogin = emote.provider.prefix;
                 setId = "m3p_" + emote.provider.prefix + "_" + emote.scope.name().toLowerCase();
             }
         }
+
+        EmoteCardLabelOverlay.registerSyntheticCard(token, ownerDisplayName);
+        String markedToken = token + EmoteCardLabelOverlay.SYNTHETIC_TOKEN_MARKER;
 
         JSONObject ownerSelf = new JSONObject();
         ownerSelf.put("follower", JSONObject.NULL);
@@ -569,7 +585,7 @@ public final class EmoteMessageRewriter {
         JSONObject emoteObj = new JSONObject();
         emoteObj.put("__typename", "Emote");
         emoteObj.put("id", emoteId);
-        emoteObj.put("token", token);
+        emoteObj.put("token", markedToken);
         emoteObj.put("type", "GLOBALS");
         emoteObj.put("subscriptionTier", JSONObject.NULL);
         emoteObj.put("setID", setId);

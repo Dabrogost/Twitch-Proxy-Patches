@@ -5,6 +5,7 @@ import app.dabrogost.patches.twitch.common.addHelperMethod
 import app.dabrogost.patches.twitch.common.ref
 import app.dabrogost.patches.twitch.common.replaceMethodBody
 import app.dabrogost.patches.twitch.common.twitchGqlFilterBasePatch
+import app.dabrogost.patches.twitch.player.rnPlayerOverlayBasePatch
 import app.dabrogost.patches.twitch.proxy.OkHttpResolver
 import app.dabrogost.patches.twitch.proxy.OkHttpSymbols
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
@@ -26,7 +27,7 @@ val thirdPartyEmotesPatch = bytecodePatch(
     default = true,
 ) {
     compatibleWith(TWITCH_COMPATIBILITY)
-    dependsOn(twitchGqlFilterBasePatch)
+    dependsOn(twitchGqlFilterBasePatch, rnPlayerOverlayBasePatch)
 
     execute {
         val s = OkHttpResolver.resolve(this)

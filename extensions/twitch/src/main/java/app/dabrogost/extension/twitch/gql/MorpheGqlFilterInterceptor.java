@@ -2,6 +2,8 @@ package app.dabrogost.extension.twitch.gql;
 
 import android.util.Log;
 
+import app.dabrogost.extension.twitch.chat.ChatFeaturesConfig;
+import app.dabrogost.extension.twitch.chat.ChatFeaturesHooks;
 import app.dabrogost.extension.twitch.emotes.EmoteImageCache;
 import app.dabrogost.extension.twitch.emotes.ThirdPartyEmoteConfig;
 import app.dabrogost.extension.twitch.emotes.ThirdPartyEmotesHooks;
@@ -27,12 +29,15 @@ public final class MorpheGqlFilterInterceptor {
         Object originalRequest = MorpheGqlFilterBridge.chainRequest(chain);
         boolean gqlFiltersActive = GqlFeedFilterConfig.isAnyFilterEnabled();
         boolean thirdPartyEmotesPatched = ThirdPartyEmoteConfig.isPatchEnabled();
-        if (!gqlFiltersActive && !thirdPartyEmotesPatched) {
+        boolean chatFeaturesPatched = ChatFeaturesConfig.isAnyChatFeaturePatchEnabled();
+        if (!gqlFiltersActive && !thirdPartyEmotesPatched && !chatFeaturesPatched) {
             return MorpheGqlFilterBridge.chainProceed(chain, originalRequest);
         }
 
         String url = null;
-        if (GqlFeedFilterConfig.isHideBannersEnabled() || thirdPartyEmotesPatched) {
+        if (GqlFeedFilterConfig.isHideBannersEnabled()
+                || GqlFeedFilterConfig.isAnyPrivacyBlockEnabled()
+                || thirdPartyEmotesPatched) {
             try {
                 url = MorpheGqlFilterBridge.getRequestUrl(originalRequest);
             } catch (Throwable t) {
@@ -47,6 +52,16 @@ public final class MorpheGqlFilterInterceptor {
                 }
             } catch (Throwable t) {
                 Log.w(GqlFeedFilterConfig.TAG, "Failed blocking banner ad request; failing open", t);
+            }
+        }
+
+        if (GqlFeedFilterConfig.isAnyPrivacyBlockEnabled() && url != null) {
+            try {
+                if (GqlFeedFilter.isBlockedPrivacyRequest(url)) {
+                    return MorpheGqlFilterBridge.buildEmpty204Response(originalRequest);
+                }
+            } catch (Throwable t) {
+                Log.w(GqlFeedFilterConfig.TAG, "Failed blocking privacy request; failing open", t);
             }
         }
 
@@ -71,6 +86,7 @@ public final class MorpheGqlFilterInterceptor {
         String requestJson = null;
         boolean inspectFeedFilter = false;
         boolean inspectThirdPartyEmotes = false;
+        boolean inspectChatFeatures = false;
         try {
             String method = MorpheGqlFilterBridge.getRequestMethod(originalRequest);
             if (url == null) {
@@ -96,10 +112,13 @@ public final class MorpheGqlFilterInterceptor {
                         inspectThirdPartyEmotes =
                                 ThirdPartyEmotesHooks.shouldInspectGqlRequest(candidate);
                     }
+                    if (chatFeaturesPatched) {
+                        inspectChatFeatures = ChatFeaturesHooks.shouldInspectGqlRequest(candidate);
+                    }
                     if (gqlFiltersActive) {
                         inspectFeedFilter = GqlFeedFilter.shouldInspectRequest(candidate);
                     }
-                    if (inspectFeedFilter || inspectThirdPartyEmotes) {
+                    if (inspectFeedFilter || inspectThirdPartyEmotes || inspectChatFeatures) {
                         requestJson = candidate;
                     }
                 }
@@ -142,6 +161,9 @@ public final class MorpheGqlFilterInterceptor {
                         respText = filtered;
                         outBytes = respText.getBytes(StandardCharsets.UTF_8);
                     }
+                }
+                if (chatFeaturesPatched) {
+                    ChatFeaturesHooks.observeGqlResponse(respText);
                 }
                 if (inspectThirdPartyEmotes) {
                     String withEmotes = ThirdPartyEmotesHooks.rewriteGqlResponse(requestJson, respText);

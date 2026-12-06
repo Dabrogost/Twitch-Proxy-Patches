@@ -3,6 +3,11 @@ package app.dabrogost.extension.twitch.ui;
 import android.view.View;
 import android.view.ViewGroup;
 
+import app.dabrogost.extension.twitch.chat.ChatFeaturesConfig;
+import app.dabrogost.extension.twitch.chat.ChatFeaturesHooks;
+import app.dabrogost.extension.twitch.emotes.EmoteCardLabelOverlay;
+import app.dabrogost.extension.twitch.emotes.ThirdPartyEmoteConfig;
+
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -178,6 +183,12 @@ public final class UiFilterHelpers {
         }
         if (isShowRnProxyStatusEnabled()) {
             ProxyStatusOverlayBadge.onRnViewTestId(view, testId);
+        }
+        if (ThirdPartyEmoteConfig.isPatchEnabled()) {
+            EmoteCardLabelOverlay.onRnViewTestId(view, testId);
+        }
+        if (ChatFeaturesConfig.isAnyChatFeaturePatchEnabled()) {
+            ChatFeaturesHooks.onRnViewTestId(view, testId);
         }
         if (shouldHideRnTestId(testId)) {
             applyHiddenState(view);

@@ -175,6 +175,54 @@ public final class GqlFeedFilter {
         }
     }
 
+    public static boolean isBlockedPrivacyRequest(String urlString) {
+        return isBlockedPrivacyRequest(
+                urlString,
+                GqlFeedFilterConfig.isDisableComscoreEnabled(),
+                GqlFeedFilterConfig.isDisableCrashReportingEnabled()
+        );
+    }
+
+    public static boolean isBlockedPrivacyRequest(
+            String urlString,
+            boolean blockComscore,
+            boolean blockCrashReporting
+    ) {
+        if (urlString == null || urlString.isEmpty() || (!blockComscore && !blockCrashReporting)) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(urlString);
+            String host = uri.getHost();
+            if (host == null) {
+                return false;
+            }
+            String lowerHost = host.trim().toLowerCase(Locale.ROOT);
+            while (lowerHost.endsWith(".")) {
+                lowerHost = lowerHost.substring(0, lowerHost.length() - 1);
+            }
+            if (blockComscore && (matchesDomain(lowerHost, "scorecardresearch.com")
+                    || matchesDomain(lowerHost, "comscore.com")
+                    || matchesDomain(lowerHost, "voicefive.com"))) {
+                return true;
+            }
+            if (blockCrashReporting && (matchesDomain(lowerHost, "sentry.io")
+                    || matchesDomain(lowerHost, "bugsnag.com")
+                    || matchesDomain(lowerHost, "crashlytics.com")
+                    || "crashlyticsreports-pa.googleapis.com".equals(lowerHost)
+                    || "firebasecrashlytics-pa.googleapis.com".equals(lowerHost))) {
+                return true;
+            }
+            return false;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static boolean matchesDomain(String host, String domain) {
+        return host.equals(domain) || host.endsWith("." + domain);
+    }
+
     public static boolean isTargetGqlRequest(String method, String urlString) {
         if (!"POST".equalsIgnoreCase(method) || urlString == null) {
             return false;

@@ -1,5 +1,7 @@
 package app.dabrogost.extension.twitch.gql;
 
+import app.dabrogost.extension.twitch.chat.ChatFeaturesConfig;
+import app.dabrogost.extension.twitch.chat.ChatFeaturesHooks;
 import app.dabrogost.extension.twitch.emotes.ThirdPartyEmoteConfig;
 import app.dabrogost.extension.twitch.emotes.ThirdPartyEmotesHooks;
 
@@ -34,9 +36,16 @@ public final class MorpheGqlFilterHooks {
         if (GqlFeedFilter.shouldDropWebSocketMessage(text)) {
             return null;
         }
-        if (ThirdPartyEmoteConfig.isPatchEnabled()) {
-            return ThirdPartyEmotesHooks.transformWebSocketMessage(text);
+        String current = text;
+        if (ChatFeaturesConfig.isAnyChatFeaturePatchEnabled()) {
+            current = ChatFeaturesHooks.processWebSocketMessage(current);
+            if (current == null) {
+                return null;
+            }
         }
-        return text;
+        if (ThirdPartyEmoteConfig.isPatchEnabled()) {
+            return ThirdPartyEmotesHooks.transformWebSocketMessage(current);
+        }
+        return current;
     }
 }

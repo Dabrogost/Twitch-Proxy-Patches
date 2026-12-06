@@ -66,6 +66,18 @@ public final class GqlFeedFilterConfig {
                 || isHideExtensionVideoOverlaysEnabled();
     }
 
+    public static boolean isDisableComscoreEnabled() {
+        return false;
+    }
+
+    public static boolean isDisableCrashReportingEnabled() {
+        return false;
+    }
+
+    public static boolean isAnyPrivacyBlockEnabled() {
+        return isDisableComscoreEnabled() || isDisableCrashReportingEnabled();
+    }
+
     public static boolean isAnyFilterEnabled() {
         return isHideStoriesEnabled()
                 || isHideRecapsEnabled()
@@ -76,6 +88,7 @@ public final class GqlFeedFilterConfig {
                 || isHideGiftLeaderboardEnabled()
                 || isHideHypeTrainEnabled()
                 || isHideBannersEnabled()
-                || isAnyExtensionFilterEnabled();
+                || isAnyExtensionFilterEnabled()
+                || isAnyPrivacyBlockEnabled();
     }
 }

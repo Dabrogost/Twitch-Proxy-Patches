@@ -148,9 +148,14 @@ public class ThirdPartyEmotesTest {
         assertNotNull(cardResp);
         JSONObject emoteCard = new JSONObject(cardResp).getJSONObject("data").getJSONObject("emote");
         assertEquals("m3p_bttv_5e76d338", emoteCard.getString("id"));
-        assertEquals("KEKW", emoteCard.getString("token"));
+        assertEquals("KEKW" + EmoteCardLabelOverlay.SYNTHETIC_TOKEN_MARKER, emoteCard.getString("token"));
         assertEquals("GLOBALS", emoteCard.getString("type"));
-        assertEquals("BTTV (BttvAuthor)", emoteCard.getJSONObject("owner").getString("displayName"));
+        assertEquals("BTTV Channel \u00B7 BttvAuthor", emoteCard.getJSONObject("owner").getString("displayName"));
+        assertEquals("BTTV Channel \u00B7 BttvAuthor",
+                EmoteCardLabelOverlay.lookupSubtitleForMarkedToken(emoteCard.getString("token")));
+        // Real Twitch global emotes do not carry the marker and stay untouched
+        assertNull(EmoteCardLabelOverlay.lookupSubtitleForMarkedToken("KEKW"));
+        assertNull(EmoteCardLabelOverlay.lookupSubtitleForMarkedToken("Kappa"));
 
         // Disabled preview toggle returns null
         ThirdPartyEmoteConfig.Snapshot noPreview = new ThirdPartyEmoteConfig.Snapshot(
