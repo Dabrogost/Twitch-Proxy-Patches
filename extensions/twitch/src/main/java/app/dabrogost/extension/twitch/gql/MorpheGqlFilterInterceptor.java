@@ -113,6 +113,16 @@ public final class MorpheGqlFilterInterceptor {
                                 ThirdPartyEmotesHooks.shouldInspectGqlRequest(candidate);
                     }
                     if (chatFeaturesPatched) {
+                        if (ChatFeaturesConfig.isEffectiveAutoClaimPointsEnabled()) {
+                            ChatFeaturesHooks.observeGqlRequest(
+                                    candidate,
+                                    MorpheGqlFilterBridge.getRequestHeader(originalRequest, "Authorization"),
+                                    MorpheGqlFilterBridge.getRequestHeader(originalRequest, "Client-ID"),
+                                    MorpheGqlFilterBridge.getRequestHeader(originalRequest, "Client-Integrity"),
+                                    MorpheGqlFilterBridge.getRequestHeader(originalRequest, "X-Device-Id"),
+                                    MorpheGqlFilterBridge.getRequestHeader(originalRequest, "User-Agent")
+                            );
+                        }
                         inspectChatFeatures = ChatFeaturesHooks.shouldInspectGqlRequest(candidate);
                     }
                     if (gqlFiltersActive) {

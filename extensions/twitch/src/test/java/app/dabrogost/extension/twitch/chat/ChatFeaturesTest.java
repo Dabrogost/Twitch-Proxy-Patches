@@ -200,4 +200,51 @@ public class ChatFeaturesTest {
         assertFalse(GqlFeedFilter.isBlockedPrivacyRequest("https://usher.ttvnw.net/api/channel/hls/xqc.m3u8", true, true));
         assertFalse(GqlFeedFilter.isBlockedPrivacyRequest("https://7tv.io/v3/emote-sets/global", true, true));
     }
+
+    @Test
+    public void parsesChannelPointsPubSubAndGqlClaims() throws Exception {
+        ChannelPointsAutoClaimer.clearForTests();
+
+        // 1. Hermes PubSub envelope for claim-available
+        String inner = "{\\\"type\\\":\\\"claim-available\\\",\\\"data\\\":{\\\"claim\\\":{"
+                + "\\\"id\\\":\\\"claim-abc-123\\\",\\\"channel_id\\\":\\\"71092938\\\","
+                + "\\\"point_gain\\\":{\\\"channel_id\\\":\\\"71092938\\\",\\\"total_points\\\":50}}}}";
+        String hermesFrame = "{\"type\":\"notification\",\"notification\":{\"pubsub\":\"" + inner + "\"}}";
+        ChannelPointsAutoClaimer.ClaimTarget hermesTarget =
+                ChannelPointsAutoClaimer.extractPubSubClaim(hermesFrame);
+        assertNotNull(hermesTarget);
+        assertEquals("71092938", hermesTarget.channelId);
+        assertEquals("claim-abc-123", hermesTarget.claimId);
+        assertFalse(hermesTarget.alreadyClaimed);
+
+        // 2. Legacy PubSub envelope for claim-claimed
+        String innerClaimed = "{\\\"type\\\":\\\"claim-claimed\\\",\\\"data\\\":{\\\"claim\\\":{"
+                + "\\\"id\\\":\\\"claim-abc-123\\\",\\\"channel_id\\\":\\\"71092938\\\"}}}";
+        String legacyFrame = "{\"type\":\"MESSAGE\",\"data\":{\"message\":\"" + innerClaimed + "\"}}";
+        ChannelPointsAutoClaimer.ClaimTarget claimedTarget =
+                ChannelPointsAutoClaimer.extractPubSubClaim(legacyFrame);
+        assertNotNull(claimedTarget);
+        assertEquals("claim-abc-123", claimedTarget.claimId);
+        assertTrue(claimedTarget.alreadyClaimed);
+
+        // 3. GraphQL ChatChannelPoints response with availableClaim
+        String gqlResp = "[{\"data\":{\"channel\":{\"id\":\"71092938\",\"self\":{\"communityPoints\":{"
+                + "\"balance\":1600,\"availableClaim\":{\"id\":\"claim-xyz-999\"}}}}}}]";
+        java.util.List<ChannelPointsAutoClaimer.ClaimTarget> gqlClaims =
+                ChannelPointsAutoClaimer.extractGqlAvailableClaims(gqlResp);
+        assertEquals(1, gqlClaims.size());
+        assertEquals("71092938", gqlClaims.get(0).channelId);
+        assertEquals("claim-xyz-999", gqlClaims.get(0).claimId);
+
+        // 4. Null availableClaim returns empty list
+        String gqlEmpty = "{\"data\":{\"channel\":{\"id\":\"71092938\",\"self\":{\"communityPoints\":{"
+                + "\"balance\":1600,\"availableClaim\":null}}}}}";
+        assertTrue(ChannelPointsAutoClaimer.extractGqlAvailableClaims(gqlEmpty).isEmpty());
+
+        // 5. ClaimCommunityPoints mutation payload builder
+        String payload = ChannelPointsAutoClaimer.buildClaimMutationPayload("71092938", "claim-xyz-999");
+        assertTrue(payload.contains("\"operationName\":\"ClaimCommunityPoints\""));
+        assertTrue(payload.contains("\"channelID\":\"71092938\""));
+        assertTrue(payload.contains("\"claimID\":\"claim-xyz-999\""));
+    }
 }

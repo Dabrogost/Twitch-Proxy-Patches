@@ -22,6 +22,9 @@ public final class ChatFeaturesHooks {
             return text;
         }
         try {
+            if (ChatFeaturesConfig.isEffectiveAutoClaimPointsEnabled()) {
+                ChannelPointsAutoClaimer.observeWebSocketMessage(text);
+            }
             return ChatFeaturesStore.processIrcWebSocketFrame(
                     text, ChatFeaturesConfig.Snapshot.live());
         } catch (Throwable t) {
@@ -30,9 +33,37 @@ public final class ChatFeaturesHooks {
         }
     }
 
+    public static void observeGqlRequest(
+            String requestJson,
+            String authorization,
+            String clientId,
+            String clientIntegrity,
+            String deviceId,
+            String userAgent
+    ) {
+        if (!ChatFeaturesConfig.isEffectiveAutoClaimPointsEnabled()) {
+            return;
+        }
+        try {
+            ChannelPointsAutoClaimer.captureAuthHeaders(
+                    authorization, clientId, clientIntegrity, deviceId, userAgent);
+            ChannelPointsAutoClaimer.observeGqlRequestBody(requestJson);
+        } catch (Throwable t) {
+            Log.w(ChatFeaturesConfig.TAG, "Failed observing GQL request for Channel Points", t);
+        }
+    }
+
     public static boolean shouldInspectGqlRequest(String requestJson) {
-        if (requestJson == null || requestJson.isEmpty()
-                || !ChatFeaturesConfig.isEffectiveMentionHighlightEnabled()) {
+        if (requestJson == null || requestJson.isEmpty()) {
+            return false;
+        }
+        if (ChatFeaturesConfig.isEffectiveAutoClaimPointsEnabled()
+                && (requestJson.contains("ChatChannelPoints")
+                || requestJson.contains("ChannelPointsContext")
+                || requestJson.contains("availableClaim"))) {
+            return true;
+        }
+        if (!ChatFeaturesConfig.isEffectiveMentionHighlightEnabled()) {
             return false;
         }
         // Only inspect when viewer identity is not yet known so we incur zero steady-state overhead.
@@ -46,14 +77,18 @@ public final class ChatFeaturesHooks {
     }
 
     public static void observeGqlResponse(String responseJson) {
-        if (responseJson == null || responseJson.isEmpty()
-                || !ChatFeaturesConfig.isEffectiveMentionHighlightEnabled()) {
+        if (responseJson == null || responseJson.isEmpty()) {
             return;
         }
         try {
-            ChatFeaturesStore.observeGqlResponse(responseJson);
+            if (ChatFeaturesConfig.isEffectiveMentionHighlightEnabled()) {
+                ChatFeaturesStore.observeGqlResponse(responseJson);
+            }
+            if (ChatFeaturesConfig.isEffectiveAutoClaimPointsEnabled()) {
+                ChannelPointsAutoClaimer.observeGqlResponse(responseJson);
+            }
         } catch (Throwable t) {
-            Log.w(ChatFeaturesConfig.TAG, "Failed observing GQL response for viewer identity", t);
+            Log.w(ChatFeaturesConfig.TAG, "Failed observing GQL response for chat features", t);
         }
     }
 
@@ -62,6 +97,9 @@ public final class ChatFeaturesHooks {
             return;
         }
         try {
+            if (ChatFeaturesConfig.isEffectiveAutoClaimPointsEnabled()) {
+                ChannelPointsAutoClaimer.onRnViewTestId(view, testId);
+            }
             ChatViewEnhancer.onRnViewTestId(view, testId);
         } catch (Throwable t) {
             Log.w(ChatFeaturesConfig.TAG, "Failed enhancing chat view", t);

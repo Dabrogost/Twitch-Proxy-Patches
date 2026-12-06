@@ -43,5 +43,23 @@ public class UiFilterHelpersTest {
         assertTrue(UiFilterHelpers.shouldHideRnTestId("hype-train-overlay", false, false, false, false, true));
         assertTrue(UiFilterHelpers.shouldHideRnTestId("hype-train-callout", false, false, false, false, true));
         assertFalse(UiFilterHelpers.shouldHideRnTestId("skyline-hype-train", true, true, true, true, false));
+
+        // React Native chat header Gift / Subscribe / Upgrade controls (keeping Follow intact)
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("gift-button", false, false, false, false, false, true, false));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("subscribe-button", false, false, false, false, false, true, false));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("upgrade-sub-button", false, false, false, false, false, true, false));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("column-chat-overlay-gift", false, false, false, false, false, true, false));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("column-chat-overlay-subscribe", false, false, false, false, false, true, false));
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("column-chat-overlay-upgrade", false, false, false, false, false, true, false));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("follow-button", false, false, false, false, false, true, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("column-chat-overlay-follow", false, false, false, false, false, true, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("subscribe-button", true, true, true, true, true, false, true));
+
+        // React Native chat composer Bits button (keeping Points, Emote Picker, and Settings intact)
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("chat-tray-button-bits", false, false, false, false, false, false, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("chat-tray-button-bits", true, true, true, true, true, true, false));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("chat-tray-button-emote", true, true, true, true, true, true, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("chat-tray-button-points", true, true, true, true, true, true, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("chat-tray-button-settings", true, true, true, true, true, true, true));
     }
 }

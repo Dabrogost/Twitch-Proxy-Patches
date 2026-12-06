@@ -93,6 +93,14 @@ public final class UiFilterHelpers {
         return false;
     }
 
+    public static boolean isHideRnChatHeaderSubControlsEnabled() {
+        return false;
+    }
+
+    public static boolean isHideRnBitsButtonEnabled() {
+        return false;
+    }
+
     public static boolean isShowRnProxyStatusEnabled() {
         return false;
     }
@@ -108,7 +116,9 @@ public final class UiFilterHelpers {
                 isHideRnShareButtonEnabled(),
                 isHideRnCreateClipButtonEnabled(),
                 isHideRnRecapsShelfEnabled(),
-                isHideRnHypeTrainEnabled()
+                isHideRnHypeTrainEnabled(),
+                isHideRnChatHeaderSubControlsEnabled(),
+                isHideRnBitsButtonEnabled()
         );
     }
 
@@ -118,7 +128,7 @@ public final class UiFilterHelpers {
             boolean hideShare,
             boolean hideClip
     ) {
-        return shouldHideRnTestId(testId, hideCast, hideShare, hideClip, false, false);
+        return shouldHideRnTestId(testId, hideCast, hideShare, hideClip, false, false, false, false);
     }
 
     public static boolean shouldHideRnTestId(
@@ -128,7 +138,7 @@ public final class UiFilterHelpers {
             boolean hideClip,
             boolean hideRecapsShelf
     ) {
-        return shouldHideRnTestId(testId, hideCast, hideShare, hideClip, hideRecapsShelf, false);
+        return shouldHideRnTestId(testId, hideCast, hideShare, hideClip, hideRecapsShelf, false, false, false);
     }
 
     public static boolean shouldHideRnTestId(
@@ -138,6 +148,20 @@ public final class UiFilterHelpers {
             boolean hideClip,
             boolean hideRecapsShelf,
             boolean hideHypeTrain
+    ) {
+        return shouldHideRnTestId(
+                testId, hideCast, hideShare, hideClip, hideRecapsShelf, hideHypeTrain, false, false);
+    }
+
+    public static boolean shouldHideRnTestId(
+            String testId,
+            boolean hideCast,
+            boolean hideShare,
+            boolean hideClip,
+            boolean hideRecapsShelf,
+            boolean hideHypeTrain,
+            boolean hideChatHeaderSubControls,
+            boolean hideBitsButton
     ) {
         if (testId == null || testId.isEmpty()) {
             return false;
@@ -167,6 +191,18 @@ public final class UiFilterHelpers {
         if (hideHypeTrain && ("skyline-hype-train".equals(testId)
                 || "hype-train-overlay".equals(testId)
                 || "hype-train-callout".equals(testId))) {
+            return true;
+        }
+        if (hideChatHeaderSubControls && ("gift-button".equals(testId)
+                || "subscribe-button".equals(testId)
+                || "upgrade-sub-button".equals(testId)
+                || "column-chat-overlay-gift".equals(testId)
+                || "column-chat-overlay-subscribe".equals(testId)
+                || "column-chat-overlay-upgrade".equals(testId))) {
+            return true;
+        }
+        if (hideBitsButton && ("chat-tray-button-bits".equals(testId)
+                || testId.endsWith("-tray-button-bits"))) {
             return true;
         }
         return false;

@@ -97,6 +97,19 @@ private fun BytecodePatchContext.patchGqlFilterBridge(s: OkHttpSymbols) {
 
     replaceMethodBody(
         targetClass = bridge,
+        methodName = "rawGetRequestHeader",
+        localsCount = 1,
+        smaliBody = """
+            check-cast p0, ${s.requestType}
+            iget-object v0, p0, ${s.requestHeadersField.ref()}
+            invoke-virtual {v0, p1}, ${s.headersGetMethod.ref()}
+            move-result-object v0
+            return-object v0
+        """.trimIndent(),
+    )
+
+    replaceMethodBody(
+        targetClass = bridge,
         methodName = "rawGetRequestBody",
         localsCount = 1,
         smaliBody = """

@@ -26,6 +26,10 @@ public final class MorpheGqlFilterBridge {
         return rawGetRequestMethod(request);
     }
 
+    public static String getRequestHeader(Object request, String name) {
+        return rawGetRequestHeader(request, name);
+    }
+
     public static byte[] readRequestBodyBytes(Object request) throws IOException {
         Object body = rawGetRequestBody(request);
         if (body == null) {
@@ -120,6 +124,10 @@ public final class MorpheGqlFilterBridge {
     }
 
     private static String rawGetRequestMethod(Object request) {
+        throw new UnsupportedOperationException("Not patched");
+    }
+
+    private static String rawGetRequestHeader(Object request, String name) {
         throw new UnsupportedOperationException("Not patched");
     }
 

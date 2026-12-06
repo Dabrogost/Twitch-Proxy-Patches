@@ -17,6 +17,7 @@ public final class ChatFeaturesConfig {
     private static final String KEY_DELETED_STYLE = "deleted_message_style";
     private static final String KEY_MENTION_HIGHLIGHT = "mention_highlight_enabled";
     private static final String KEY_MENTION_COLOR = "mention_highlight_color";
+    private static final String KEY_AUTO_CLAIM_POINTS = "auto_claim_channel_points";
 
     public static final String FALLBACK_MENTION_COLOR_HEX = "#9146FF";
     public static final int FALLBACK_MENTION_COLOR_RGB = 0xFF9146FF;
@@ -89,8 +90,14 @@ public final class ChatFeaturesConfig {
         return FALLBACK_MENTION_COLOR_HEX;
     }
 
+    public static boolean isAutoClaimPointsPatchEnabled() {
+        return false;
+    }
+
     public static boolean isAnyChatFeaturePatchEnabled() {
-        return isShowDeletedPatchEnabled() || isMentionHighlightPatchEnabled();
+        return isShowDeletedPatchEnabled()
+                || isMentionHighlightPatchEnabled()
+                || isAutoClaimPointsPatchEnabled();
     }
 
     // -------------------------------------------------------------------------
@@ -178,6 +185,22 @@ public final class ChatFeaturesConfig {
     public static void resetMentionColorToDefault() {
         String def = normalizeHexColor(getDefaultMentionColorHex());
         setMentionColorHex(def != null ? def : FALLBACK_MENTION_COLOR_HEX);
+    }
+
+    public static boolean isAutoClaimPointsEnabled() {
+        SharedPreferences p = prefs();
+        return p == null || p.getBoolean(KEY_AUTO_CLAIM_POINTS, true);
+    }
+
+    public static boolean isEffectiveAutoClaimPointsEnabled() {
+        return isAutoClaimPointsPatchEnabled() && isAutoClaimPointsEnabled();
+    }
+
+    public static void setAutoClaimPointsEnabled(boolean enabled) {
+        SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean(KEY_AUTO_CLAIM_POINTS, enabled).apply();
+        }
     }
 
     // -------------------------------------------------------------------------

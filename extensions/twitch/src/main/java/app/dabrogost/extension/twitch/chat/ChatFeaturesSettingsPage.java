@@ -333,6 +333,23 @@ public final class ChatFeaturesSettingsPage {
             resetBtn.setEnabled(enabled);
         }
 
+        // ---------------------------------------------------------------------
+        // 3. Channel Points Auto-Claim section
+        // ---------------------------------------------------------------------
+        if (ChatFeaturesConfig.isAutoClaimPointsPatchEnabled()) {
+            sectionHeader(content, activity, "Channel Points", secondaryText, gap);
+
+            Switch autoClaimSwitch = addToggle(
+                    content, activity,
+                    "Auto-Claim Bonus Chests",
+                    "Automatically claim Channel Points bonus chests in chat, fullscreen, and background playback.",
+                    ChatFeaturesConfig.isAutoClaimPointsEnabled(),
+                    primaryText, secondaryText, gap
+            );
+            autoClaimSwitch.setOnCheckedChangeListener((buttonView, isChecked) ->
+                    ChatFeaturesConfig.setAutoClaimPointsEnabled(isChecked));
+        }
+
         return page;
     }
 

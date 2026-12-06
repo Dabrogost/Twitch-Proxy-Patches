@@ -9,6 +9,8 @@ import app.dabrogost.patches.twitch.common.hasToStringLiteral
 import app.dabrogost.patches.twitch.common.indexOfFirstInsn
 import app.dabrogost.patches.twitch.common.ref
 import app.dabrogost.patches.twitch.common.replaceMethodBody
+import app.dabrogost.patches.twitch.player.enableRnOverlayHideFlag
+import app.dabrogost.patches.twitch.player.rnPlayerOverlayBasePatch
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.PatchException
@@ -26,9 +28,11 @@ val hideChatHeaderControlsPatch = bytecodePatch(
     default = true,
 ) {
     compatibleWith(TWITCH_COMPATIBILITY)
+    dependsOn(rnPlayerOverlayBasePatch)
     extendWith("extensions/twitch.mpe")
 
     execute {
+        enableRnOverlayHideFlag("isHideRnChatHeaderSubControlsEnabled")
         val helpersClass = mutableClassDefBy(UI_HELPERS_TYPE)
 
         // 1. Chat header Compose button row (Lbv5; + Luw5;)

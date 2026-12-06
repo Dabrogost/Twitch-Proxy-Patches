@@ -6,6 +6,8 @@ import app.dabrogost.patches.twitch.common.fieldRef
 import app.dabrogost.patches.twitch.common.findSingleClass
 import app.dabrogost.patches.twitch.common.indexOfFirstInsn
 import app.dabrogost.patches.twitch.common.ref
+import app.dabrogost.patches.twitch.player.enableRnOverlayHideFlag
+import app.dabrogost.patches.twitch.player.rnPlayerOverlayBasePatch
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.patch.PatchException
@@ -24,8 +26,12 @@ val hideBitsButtonPatch = bytecodePatch(
     default = true,
 ) {
     compatibleWith(TWITCH_COMPATIBILITY)
+    dependsOn(rnPlayerOverlayBasePatch)
 
     execute {
+        // 0. React Native Theatre chat composer Bits button (chat-tray-button-bits)
+        enableRnOverlayHideFlag("isHideRnBitsButtonEnabled")
+
         // 1. Portrait chat input bar (Lvqp; + Lq8f;->c bit_picker)
         val messageInputDelegate = findSingleClass("MessageInputViewDelegate") { cls ->
             cls.superclass == "Ltv/twitch/android/core/mvp/viewdelegate/RxViewDelegate;" &&
