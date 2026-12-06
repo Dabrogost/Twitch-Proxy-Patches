@@ -37,7 +37,7 @@ import java.util.zip.GZIPInputStream;
 public final class ThirdPartyEmoteStore {
     private static final long GLOBAL_TTL_MS = 30L * 60_000L;
     private static final long CHANNEL_TTL_MS = 15L * 60_000L;
-    private static final long ERROR_RETRY_TTL_MS = 30_000L;
+    private static final long ERROR_RETRY_TTL_MS = 5_000L;
     private static final int FETCH_TIMEOUT_MS = 10_000;
     private static final int MAX_API_BYTES = 16 * 1024 * 1024;
     private static final int SEVENTV_FLAG_ZERO_WIDTH = 256;
@@ -172,15 +172,15 @@ public final class ThirdPartyEmoteStore {
         }
         List<Future<?>> pending = new ArrayList<>(4);
         if (cfg.sevenTv) {
-            Future<?> f = ensureGlobalFetch(ThirdPartyEmote.Provider.SEVENTV);
+            Future<?> f = ensureGlobalFetch(ThirdPartyEmote.Provider.SEVENTV, true);
             if (f != null) pending.add(f);
         }
         if (cfg.bttv) {
-            Future<?> f = ensureGlobalFetch(ThirdPartyEmote.Provider.BTTV);
+            Future<?> f = ensureGlobalFetch(ThirdPartyEmote.Provider.BTTV, true);
             if (f != null) pending.add(f);
         }
         if (cfg.ffz) {
-            Future<?> f = ensureGlobalFetch(ThirdPartyEmote.Provider.FFZ);
+            Future<?> f = ensureGlobalFetch(ThirdPartyEmote.Provider.FFZ, true);
             if (f != null) pending.add(f);
         }
         if (channelId != null && !channelId.isEmpty()) {
@@ -320,8 +320,14 @@ public final class ThirdPartyEmoteStore {
     }
 
     private static Future<?> ensureGlobalFetch(ThirdPartyEmote.Provider provider) {
+        return ensureGlobalFetch(provider, false);
+    }
+
+    private static Future<?> ensureGlobalFetch(ThirdPartyEmote.Provider provider, boolean retryErrorsNow) {
         CachedSet existing = GLOBAL_SETS.get(provider);
-        if (existing != null && !existing.isExpired(GLOBAL_TTL_MS)) {
+        if (existing != null
+                && !existing.isExpired(GLOBAL_TTL_MS)
+                && !(retryErrorsNow && existing.hadError)) {
             return null;
         }
         final String key = "global:" + provider.prefix;
@@ -392,6 +398,9 @@ public final class ThirdPartyEmoteStore {
                         "Loaded channel " + channelId + " emotes: 7TV=" + stv.size()
                                 + " BTTV=" + bttv.size() + " FFZ=" + ffz.size()
                                 + (hadError ? " (partial/retryable)" : ""));
+                if (!hadError || !stv.isEmpty() || !bttv.isEmpty() || !ffz.isEmpty()) {
+                    retryFailedGlobalsAsync(cfg);
+                }
             } catch (Throwable t) {
                 Log.w(ThirdPartyEmoteConfig.TAG, "Failed fetching channel emotes for " + channelId, t);
             } finally {
@@ -400,6 +409,30 @@ public final class ThirdPartyEmoteStore {
         });
         IN_FLIGHT.put(key, submitted);
         return submitted;
+    }
+
+    private static void retryFailedGlobalsAsync(ThirdPartyEmoteConfig.Snapshot cfg) {
+        if (cfg == null || !cfg.enabled) {
+            return;
+        }
+        if (cfg.sevenTv) {
+            CachedSet existing = GLOBAL_SETS.get(ThirdPartyEmote.Provider.SEVENTV);
+            if (existing != null && existing.hadError) {
+                ensureGlobalFetch(ThirdPartyEmote.Provider.SEVENTV, true);
+            }
+        }
+        if (cfg.bttv) {
+            CachedSet existing = GLOBAL_SETS.get(ThirdPartyEmote.Provider.BTTV);
+            if (existing != null && existing.hadError) {
+                ensureGlobalFetch(ThirdPartyEmote.Provider.BTTV, true);
+            }
+        }
+        if (cfg.ffz) {
+            CachedSet existing = GLOBAL_SETS.get(ThirdPartyEmote.Provider.FFZ);
+            if (existing != null && existing.hadError) {
+                ensureGlobalFetch(ThirdPartyEmote.Provider.FFZ, true);
+            }
+        }
     }
 
     private static List<ThirdPartyEmote> awaitProviderFuture(Future<List<ThirdPartyEmote>> future) {
