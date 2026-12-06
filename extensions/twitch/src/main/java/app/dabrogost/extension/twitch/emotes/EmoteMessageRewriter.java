@@ -1,5 +1,7 @@
 package app.dabrogost.extension.twitch.emotes;
 
+import android.util.Log;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -11,6 +13,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Pure message and GraphQL payload rewriter for third-party emotes (7TV, BTTV, FFZ):
@@ -23,6 +27,8 @@ import java.util.Map;
  */
 public final class EmoteMessageRewriter {
     private static final int MAX_ZERO_WIDTH_OVERLAYS = 3;
+    private static final Set<String> LOGGED_IRC_ROOMS = ConcurrentHashMap.newKeySet();
+    private static final Set<String> LOGGED_HISTORY_ROOMS = ConcurrentHashMap.newKeySet();
 
     private EmoteMessageRewriter() {
     }
@@ -83,6 +89,11 @@ public final class EmoteMessageRewriter {
                     }
                     if (!emoteMap.isEmpty()) {
                         rewritten = rewriteSingleIrcLine(line, emoteMap, cfg.zeroWidth);
+                        if (!rewritten.equals(line) && roomId != null && LOGGED_IRC_ROOMS.add(roomId)) {
+                            Log.i(ThirdPartyEmoteConfig.TAG,
+                                    "Rewrote live IRC chat emotes in room " + roomId
+                                            + " (available=" + emoteMap.size() + ")");
+                        }
                     }
                 }
             }
@@ -645,12 +656,12 @@ public final class EmoteMessageRewriter {
                 JSONObject ch = data.optJSONObject("channel");
                 if (ch != null) channelId = ch.optString("id", "");
             }
-            ThirdPartyEmoteStore.awaitChannelReady(channelId, 1_200L);
+            ThirdPartyEmoteStore.awaitChannelReady(channelId, 2_500L);
             return injectChatEmoteSets(data, channelId, cfg);
         }
 
         if ("UserEmotes".equals(opName) && (cfg.picker || cfg.autocomplete)) {
-            ThirdPartyEmoteStore.awaitChannelReady(null, 900L);
+            ThirdPartyEmoteStore.awaitChannelReady(null, 1_500L);
             return injectUserGlobalEmoteSets(data, cfg);
         }
 
@@ -661,11 +672,17 @@ public final class EmoteMessageRewriter {
                 channelId = vars.optString("channelID", "");
             }
             if (!channelId.isEmpty()) {
-                ThirdPartyEmoteStore.awaitChannelReady(channelId, 900L);
+                ThirdPartyEmoteStore.awaitChannelReady(channelId, 2_500L);
             }
             Map<String, ThirdPartyEmote> emoteMap =
                     ThirdPartyEmoteStore.getChannelEmoteMap(channelId, cfg);
-            return rewriteChatHistory(data, emoteMap, cfg.zeroWidth);
+            boolean modified = rewriteChatHistory(data, emoteMap, cfg.zeroWidth);
+            if (modified && !channelId.isEmpty() && LOGGED_HISTORY_ROOMS.add(channelId)) {
+                Log.i(ThirdPartyEmoteConfig.TAG,
+                        "Rewrote ChatHistory emotes in room " + channelId
+                                + " (available=" + emoteMap.size() + ")");
+            }
+            return modified;
         }
 
         return false;

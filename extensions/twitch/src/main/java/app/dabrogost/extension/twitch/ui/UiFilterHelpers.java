@@ -1,11 +1,14 @@
 package app.dabrogost.extension.twitch.ui;
 
 import android.view.View;
+import android.view.ViewGroup;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Reflection-free UI filters for Twitch's Compose button rows above chat and React Native
@@ -17,6 +20,14 @@ import java.util.WeakHashMap;
 public final class UiFilterHelpers {
     private static final WeakHashMap<View, View.OnLayoutChangeListener> HIDDEN_RN_VIEWS =
             new WeakHashMap<>();
+
+    private static volatile boolean pointerEventsResolved;
+    private static volatile Class<?> pointerEventsClass;
+    private static volatile Object pointerEventsNone;
+    private static volatile Object pointerEventsAuto;
+    private static final ConcurrentHashMap<Class<?>, Object> SET_POINTER_EVENTS_METHODS =
+            new ConcurrentHashMap<>();
+    private static final Object NO_METHOD_SENTINEL = new Object();
 
     private UiFilterHelpers() {
     }
@@ -179,11 +190,25 @@ public final class UiFilterHelpers {
                         if (v.getAlpha() != 0f) {
                             v.setAlpha(0f);
                         }
+                        if (v.isEnabled()) {
+                            v.setEnabled(false);
+                        }
+                        setReactPointerEventsRecursive(v, true, 0);
                     };
                     HIDDEN_RN_VIEWS.put(view, guard);
                     view.addOnLayoutChangeListener(guard);
                 }
             }
+            // Re-enforce after Fabric finishes applying any remaining props in the same mount batch.
+            view.post(() -> {
+                boolean stillHidden;
+                synchronized (HIDDEN_RN_VIEWS) {
+                    stillHidden = HIDDEN_RN_VIEWS.containsKey(view);
+                }
+                if (stillHidden) {
+                    applyHiddenState(view);
+                }
+            });
             return;
         }
 
@@ -193,9 +218,7 @@ public final class UiFilterHelpers {
         }
         if (existing != null) {
             view.removeOnLayoutChangeListener(existing);
-            view.setVisibility(View.VISIBLE);
-            view.setAlpha(1f);
-            view.setClickable(true);
+            restoreVisibleState(view);
         }
     }
 
@@ -204,5 +227,85 @@ public final class UiFilterHelpers {
         view.setAlpha(0f);
         view.setClickable(false);
         view.setFocusable(false);
+        view.setEnabled(false);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        setReactPointerEventsRecursive(view, true, 0);
+    }
+
+    private static void restoreVisibleState(View view) {
+        view.setVisibility(View.VISIBLE);
+        view.setAlpha(1f);
+        view.setClickable(true);
+        view.setEnabled(true);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        setReactPointerEventsRecursive(view, false, 0);
+    }
+
+    /**
+     * React Native Fabric's {@code TouchTargetHelper} ignores {@link View#GONE} and
+     * {@link View#isClickable()} when hit-testing; it relies on {@link View#isEnabled()} and
+     * {@code PointerEvents.NONE}. Disabling both on the hidden view and its descendants ensures
+     * hidden overlay buttons (Cast, Share, Clip) cannot intercept taps as ghost touch targets.
+     */
+    private static void setReactPointerEventsRecursive(View view, boolean none, int depth) {
+        if (view == null || depth > 4) {
+            return;
+        }
+        if (depth > 0) {
+            view.setEnabled(!none);
+            if (none) {
+                view.setClickable(false);
+                view.setFocusable(false);
+            }
+        }
+        applyReactPointerEvents(view, none);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            int count = group.getChildCount();
+            for (int i = 0; i < count; i++) {
+                setReactPointerEventsRecursive(group.getChildAt(i), none, depth + 1);
+            }
+        }
+    }
+
+    private static void applyReactPointerEvents(View view, boolean none) {
+        try {
+            ensurePointerEventsLoaded();
+            Class<?> peCls = pointerEventsClass;
+            Object targetValue = none ? pointerEventsNone : pointerEventsAuto;
+            if (peCls == null || targetValue == null) {
+                return;
+            }
+            Class<?> viewCls = view.getClass();
+            Object cached = SET_POINTER_EVENTS_METHODS.get(viewCls);
+            if (cached == null) {
+                try {
+                    Method m = viewCls.getMethod("setPointerEvents", peCls);
+                    SET_POINTER_EVENTS_METHODS.put(viewCls, m);
+                    cached = m;
+                } catch (NoSuchMethodException ignored) {
+                    SET_POINTER_EVENTS_METHODS.put(viewCls, NO_METHOD_SENTINEL);
+                    cached = NO_METHOD_SENTINEL;
+                }
+            }
+            if (cached instanceof Method) {
+                ((Method) cached).invoke(view, targetValue);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void ensurePointerEventsLoaded() {
+        if (pointerEventsResolved) {
+            return;
+        }
+        pointerEventsResolved = true;
+        try {
+            Class<?> cls = Class.forName("com.facebook.react.uimanager.PointerEvents");
+            pointerEventsClass = cls;
+            pointerEventsNone = cls.getField("NONE").get(null);
+            pointerEventsAuto = cls.getField("AUTO").get(null);
+        } catch (Throwable ignored) {
+        }
     }
 }
