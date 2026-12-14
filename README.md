@@ -22,7 +22,8 @@ Dedicated to TTV LOL-style HTTPS/HTTP/SOCKS split-tunnel routing, AMOLED Black, 
   <a href="#installation">Installation</a> ·
   <a href="#patch-options">Patch Options</a> ·
   <a href="#build-from-source">Build from Source</a> ·
-  <a href="#limitations">Limitations</a>
+  <a href="#limitations">Limitations</a> ·
+  <a href="#disclaimer">Disclaimer</a>
 </p>
 
 </div>
@@ -147,8 +148,13 @@ Windows:
 
 Report issues in [GitHub Issues](https://github.com/Dabrogost/Twitch-Proxy-Patches/issues).
 
-## Attribution and license
+## Disclaimer
 
-This project contains patches and tooling for the [Morphe](https://github.com/MorpheApp) ecosystem. It is independently maintained and is not affiliated with or endorsed by Morphe, Twitch, or Amazon.
+- **No affiliation:** This project is independently developed and maintained. It is **not** affiliated with, associated with, authorized, endorsed by, or in any way officially connected with Twitch Interactive, Inc., Amazon.com, Inc., Morphe, 7TV, BetterTTV (BTTV), or FrankerFaceZ (FFZ). All product names, trademarks, and registered trademarks are the property of their respective owners.
+- **No APK distribution:** This repository distributes patch source code and `.mpp` patch bundles only. It does not host, mirror, or distribute modified or unmodified Twitch APK/APKM files; you must obtain the original app package yourself.
+- **Third-party proxies & emote services:** No proxy servers are provided, operated, or endorsed by this project. You are solely responsible for selecting and trusting any proxy server you configure. When **Third-party emotes** is enabled, the app connects directly to the public 7TV, BTTV, and FFZ APIs/CDNs to fetch emote metadata and images.
+- **Use at your own risk:** Patching third-party applications or routing traffic through proxies may violate Twitch's Terms of Service and could result in unexpected behavior or account restrictions. This software is provided **"as is"** for personal and educational use, without warranty of any kind—use it at your own risk.
 
-Licensed under the **GNU General Public License v3.0 or later**. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+## License
+
+This project contains patches and tooling for the [Morphe](https://github.com/MorpheApp) ecosystem, licensed under the **GNU General Public License v3.0 or later**. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
