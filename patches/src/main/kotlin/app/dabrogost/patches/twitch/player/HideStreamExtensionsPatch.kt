@@ -7,7 +7,9 @@ import app.dabrogost.patches.twitch.common.fieldRef
 import app.dabrogost.patches.twitch.common.findSingleClass
 import app.dabrogost.patches.twitch.common.indexOfFirstInsn
 import app.dabrogost.patches.twitch.common.methodRef
+import app.dabrogost.patches.twitch.common.ref
 import app.dabrogost.patches.twitch.common.replaceMethodBody
+import app.dabrogost.patches.twitch.common.resolveBaseViewDelegateMethods
 import app.dabrogost.patches.twitch.common.twitchGqlFilterBasePatch
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
@@ -94,8 +96,9 @@ val hideStreamExtensionsPatch = bytecodePatch(
                     } == true
             } ?: throw PatchException("Extension icons visibility method not found on ${extensionIconsView.type}")
 
+            val baseViewDelegateMethods = resolveBaseViewDelegateMethods()
             val hideDelegateSmali = """
-                invoke-virtual {p0}, Ltv/twitch/android/core/mvp/viewdelegate/BaseViewDelegate;->n()V
+                invoke-virtual {p0}, ${baseViewDelegateMethods.hide.ref()}
                 return-void
             """.trimIndent()
             replaceMethodBody(extensionIconsView, populateIconsMethod, localsCount = 0, smaliBody = hideDelegateSmali)

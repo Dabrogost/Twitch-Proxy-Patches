@@ -61,5 +61,11 @@ public class UiFilterHelpersTest {
         assertFalse(UiFilterHelpers.shouldHideRnTestId("chat-tray-button-emote", true, true, true, true, true, true, true));
         assertFalse(UiFilterHelpers.shouldHideRnTestId("chat-tray-button-points", true, true, true, true, true, true, true));
         assertFalse(UiFilterHelpers.shouldHideRnTestId("chat-tray-button-settings", true, true, true, true, true, true, true));
+
+        // React Native Profile page Try Ad-Free banner button (keeping Stream Manager & Analytics intact)
+        assertTrue(UiFilterHelpers.shouldHideRnTestId("channel-profile-turbo-button", false, false, false, false, false, false, false, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("channel-profile-turbo-button", true, true, true, true, true, true, true, false));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("channel-profile-stream-manager-button", true, true, true, true, true, true, true, true));
+        assertFalse(UiFilterHelpers.shouldHideRnTestId("channel-profile-analytics-button", true, true, true, true, true, true, true, true));
     }
 }

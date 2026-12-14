@@ -8,7 +8,9 @@ import app.dabrogost.patches.twitch.common.findSingleClass
 import app.dabrogost.patches.twitch.common.hasToStringLiteral
 import app.dabrogost.patches.twitch.common.indexOfFirstInsn
 import app.dabrogost.patches.twitch.common.methodRef
+import app.dabrogost.patches.twitch.common.ref
 import app.dabrogost.patches.twitch.common.replaceMethodBody
+import app.dabrogost.patches.twitch.common.resolveBaseViewDelegateMethods
 import app.dabrogost.patches.twitch.common.twitchGqlFilterBasePatch
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
@@ -221,15 +223,19 @@ val hidePromoBannersPatch = bytecodePatch(
             m.parameters.size == 1 &&
                 m.parameters[0].type == "Ltv/twitch/android/core/mvp/viewdelegate/ViewDelegateState;"
         }
+        val baseViewDelegateMethods = resolveBaseViewDelegateMethods()
         val visibleCheckIdx = upsellRender.indexOfFirstInsn("AfterAdTurboUpsell Visible instance-of") { ins ->
             ins.opcode == Opcode.INSTANCE_OF &&
                 ((ins as? ReferenceInstruction)?.reference as? TypeReference)?.type == upsellVisibleState.type
         }
-        val showCallIdx = upsellRender.indexOfFirstInsn("BaseViewDelegate.q(I)V show call", startIndex = visibleCheckIdx) { ins ->
+        val showCallIdx = upsellRender.indexOfFirstInsn(
+            "BaseViewDelegate.${baseViewDelegateMethods.setVisibility.name}(I)V show call",
+            startIndex = visibleCheckIdx,
+        ) { ins ->
             ins.opcode == Opcode.INVOKE_VIRTUAL &&
                 ins.methodRef()?.let {
-                    it.definingClass == "Ltv/twitch/android/core/mvp/viewdelegate/BaseViewDelegate;" &&
-                        it.name == "q" &&
+                    it.definingClass == baseViewDelegateMethods.setVisibility.definingClass &&
+                        it.name == baseViewDelegateMethods.setVisibility.name &&
                         it.parameterTypes == listOf("I")
                 } == true
         }
@@ -237,7 +243,7 @@ val hidePromoBannersPatch = bytecodePatch(
         upsellRender.addInstructions(
             showCallIdx,
             """
-            invoke-virtual/range {v$receiverReg .. v$receiverReg}, Ltv/twitch/android/core/mvp/viewdelegate/BaseViewDelegate;->n()V
+            invoke-virtual/range {v$receiverReg .. v$receiverReg}, ${baseViewDelegateMethods.hide.ref()}
             return-void
             """.trimIndent(),
         )

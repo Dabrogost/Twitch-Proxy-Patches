@@ -12,6 +12,7 @@ import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.Field
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
@@ -172,4 +173,68 @@ internal fun MutableMethod.indexOfFirstInsn(
         if (predicate(insns[i])) return i
     }
     throw PatchException("Instruction not found ($description) in ${definingClass}->$name")
+}
+
+internal data class BaseViewDelegateMethods(
+    val setVisibility: Method,
+    val hide: Method,
+)
+
+private const val BASE_VIEW_DELEGATE_TYPE =
+    "Ltv/twitch/android/core/mvp/viewdelegate/BaseViewDelegate;"
+
+internal fun BytecodePatchContext.resolveBaseViewDelegateMethods(): BaseViewDelegateMethods {
+    val baseViewDelegate = classDefByOrNull(BASE_VIEW_DELEGATE_TYPE)
+        ?: throw PatchException("BaseViewDelegate class not found ($BASE_VIEW_DELEGATE_TYPE)")
+
+    val setVisMatches = baseViewDelegate.methods.filter { m ->
+        m.parameters.size == 1 &&
+            m.parameters[0].type == "I" &&
+            m.returnType == "V" &&
+            m.implementation?.instructions?.any { ins ->
+                ins.opcode == Opcode.INVOKE_VIRTUAL &&
+                    ins.methodRef()?.let {
+                        it.definingClass == "Landroid/view/View;" &&
+                            it.name == "setVisibility" &&
+                            it.parameterTypes == listOf("I")
+                    } == true
+            } == true
+    }
+    if (setVisMatches.size != 1) {
+        throw PatchException(
+            "Expected 1 BaseViewDelegate.setVisibility(I)V method, found ${setVisMatches.size}: " +
+                setVisMatches.map { it.name },
+        )
+    }
+    val setVisMethod = setVisMatches.single()
+
+    val hideMatches = baseViewDelegate.methods.filter { m ->
+        m.parameters.isEmpty() &&
+            m.returnType == "V" &&
+            m.implementation?.instructions?.let { insns ->
+                insns.any { ins ->
+                    (ins as? NarrowLiteralInstruction)?.narrowLiteral == 8 // View.GONE
+                } && insns.any { ins ->
+                    ins.opcode == Opcode.INVOKE_VIRTUAL &&
+                        ins.methodRef()?.let {
+                            (it.definingClass == BASE_VIEW_DELEGATE_TYPE &&
+                                it.name == setVisMethod.name &&
+                                it.parameterTypes == listOf("I")) ||
+                                (it.definingClass == "Landroid/view/View;" &&
+                                    it.name == "setVisibility" &&
+                                    it.parameterTypes == listOf("I"))
+                        } == true
+                }
+            } == true
+    }
+    if (hideMatches.size != 1) {
+        throw PatchException(
+            "Expected 1 BaseViewDelegate.hide()V method, found ${hideMatches.size}: " +
+                hideMatches.map { it.name },
+        )
+    }
+    return BaseViewDelegateMethods(
+        setVisibility = setVisMethod,
+        hide = hideMatches.single(),
+    )
 }

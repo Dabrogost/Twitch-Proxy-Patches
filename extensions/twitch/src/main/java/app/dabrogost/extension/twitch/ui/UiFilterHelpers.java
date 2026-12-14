@@ -101,6 +101,10 @@ public final class UiFilterHelpers {
         return false;
     }
 
+    public static boolean isHideRnProfileTurboEnabled() {
+        return false;
+    }
+
     public static boolean isShowRnProxyStatusEnabled() {
         return false;
     }
@@ -118,7 +122,8 @@ public final class UiFilterHelpers {
                 isHideRnRecapsShelfEnabled(),
                 isHideRnHypeTrainEnabled(),
                 isHideRnChatHeaderSubControlsEnabled(),
-                isHideRnBitsButtonEnabled()
+                isHideRnBitsButtonEnabled(),
+                isHideRnProfileTurboEnabled()
         );
     }
 
@@ -163,6 +168,30 @@ public final class UiFilterHelpers {
             boolean hideChatHeaderSubControls,
             boolean hideBitsButton
     ) {
+        return shouldHideRnTestId(
+                testId,
+                hideCast,
+                hideShare,
+                hideClip,
+                hideRecapsShelf,
+                hideHypeTrain,
+                hideChatHeaderSubControls,
+                hideBitsButton,
+                false
+        );
+    }
+
+    public static boolean shouldHideRnTestId(
+            String testId,
+            boolean hideCast,
+            boolean hideShare,
+            boolean hideClip,
+            boolean hideRecapsShelf,
+            boolean hideHypeTrain,
+            boolean hideChatHeaderSubControls,
+            boolean hideBitsButton,
+            boolean hideProfileTurbo
+    ) {
         if (testId == null || testId.isEmpty()) {
             return false;
         }
@@ -203,6 +232,9 @@ public final class UiFilterHelpers {
         }
         if (hideBitsButton && ("chat-tray-button-bits".equals(testId)
                 || testId.endsWith("-tray-button-bits"))) {
+            return true;
+        }
+        if (hideProfileTurbo && "channel-profile-turbo-button".equals(testId)) {
             return true;
         }
         return false;
