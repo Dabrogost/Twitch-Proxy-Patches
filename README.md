@@ -7,14 +7,10 @@
 Dedicated to TTV LOL-style HTTPS/HTTP/SOCKS split-tunnel routing, AMOLED Black, 7TV/BTTV/FFZ emotes, chat tools, privacy, and Home/player/profile cleanup for [Morphe](https://morphe.software/).
 
 <p>
-  <a href="https://github.com/Dabrogost/Twitch-Proxy-Patches/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Dabrogost/Twitch-Proxy-Patches?style=flat-square&label=Release&color=9146FF&labelColor=18181b" alt="Release" />
-  </a>
+  <a href="https://github.com/Dabrogost/Twitch-Proxy-Patches/releases/latest"><img src="https://img.shields.io/github/v/release/Dabrogost/Twitch-Proxy-Patches?style=flat-square&label=Release&color=9146FF&labelColor=18181b" alt="Release" /></a>
   <img src="https://img.shields.io/badge/Twitch-32.4.0-772CE8?style=flat-square&labelColor=18181b" alt="Twitch 32.4.0" />
   <img src="https://img.shields.io/badge/Morphe-30%20Patches-3b3f46?style=flat-square&labelColor=18181b" alt="30 Patches" />
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-22c55e?style=flat-square&labelColor=18181b" alt="License GPL-3.0-or-later" />
-  </a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-22c55e?style=flat-square&labelColor=18181b" alt="License GPL-3.0-or-later" /></a>
 </p>
 
 <p>
