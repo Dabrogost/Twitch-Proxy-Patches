@@ -1,4 +1,35 @@
-# Twitch Proxy Patches
+<div align="center">
+
+<img src="assets/readme-header.svg" alt="Twitch Proxy Patches" width="100%" />
+
+<p>
+  <a href="https://github.com/Dabrogost/Twitch-Proxy-Patches/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Dabrogost/Twitch-Proxy-Patches?style=for-the-badge&color=9146FF&labelColor=141418&label=Release" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/Twitch-32.4.0-9146FF?style=for-the-badge&logo=twitch&logoColor=white&labelColor=141418" alt="Supported Twitch Version" />
+  <img src="https://img.shields.io/badge/Patches-30-772CE8?style=for-the-badge&labelColor=141418" alt="30 Patches" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPLv3-2E2E36?style=for-the-badge&labelColor=141418" alt="GPLv3 License" />
+  </a>
+</p>
+
+<p>
+  <a href="https://morphe.software/add-source?github=Dabrogost/Twitch-Proxy-Patches">
+    <img src="https://img.shields.io/badge/Add_to_Morphe_Manager-One--Click_Install-9146FF?style=for-the-badge&logo=android&logoColor=white" alt="Add to Morphe Manager" />
+  </a>
+</p>
+
+<p>
+  <a href="#included-patches">Included Patches</a> &nbsp;·&nbsp;
+  <a href="#installation">Installation</a> &nbsp;·&nbsp;
+  <a href="#patch-options">Patch Options</a> &nbsp;·&nbsp;
+  <a href="#build-from-source">Build from Source</a> &nbsp;·&nbsp;
+  <a href="#limitations">Limitations</a>
+</p>
+
+</div>
+
+---
 
 A [Morphe](https://morphe.software/) patch bundle for Twitch Android. It provides TTV LOL-style split-tunnel proxy routing (HTTPS, HTTP, SOCKS5/SOCKS5h, and SOCKS4/SOCKS4a), an AMOLED black theme, third-party emotes (7TV, BTTV, FFZ), chat enhancements, privacy patches, and Home/chat/player/profile cleanup patches.
 
